@@ -1,3 +1,4 @@
+import * as attr from "./attr";
 import { FRAME_COST, FREE_DAILY_CAP } from "./config";
 import { bump, dayKey } from "./kv";
 import * as ledger from "./ledger";
@@ -77,7 +78,7 @@ async function chargeFree(chatId: number, style: StyleId): Promise<Charge | null
 
   await ledger.record(chatId, "free", 0, style);
   await bump("frame_free");
-  if (await markFreeUsed(chatId)) await bump("free_users");
+  if (await markFreeUsed(chatId)) await attr.count(chatId, "free_users");
   return { ok: true, cost: 0, wasFree: true, balance: 0 };
 }
 

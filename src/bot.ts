@@ -99,7 +99,7 @@ bot.use(async (ctx, next) => {
   const chatId = ctx.chat?.id;
   if (chatId === undefined) return next();
 
-  await ensureUser(chatId);
+  const isNew = await ensureUser(chatId);
   await remember(ctx);
 
   const text = ctx.message?.text;
@@ -107,6 +107,9 @@ bot.use(async (ctx, next) => {
     await bump("start");
     await attr.remember(chatId, text);
   }
+  // «Пришло» считается ПОСЛЕ записи метки, иначе первый же человек уехал бы
+  // в разрез «прямой заход» вместе со своим роликом.
+  if (isNew) await attr.count(chatId, "came");
   await next();
 });
 
@@ -415,7 +418,7 @@ bot.on("message:successful_payment", async (ctx) => {
   await bump("frames_sold", pack.frames);
   await bump("stars_earned", pack.stars);
   // Воронка меряется людьми: второй пакет того же человека — не второй платящий.
-  if (await markPaid(chatId)) await bump("paid_users");
+  if (await markPaid(chatId)) await attr.count(chatId, "paid_users");
   log.info("payment.done", { chatId, pack: pack.id, stars: pack.stars });
   await notifyOwner(
     `💸 ${chatId} купил ${pack.frames} обработок за ${pack.stars} ⭐`
@@ -462,7 +465,7 @@ export async function onPhoto(ctx: Context, fileId: string, mgid: string): Promi
     return move(chatId, await currentRef(chatId), { notice: T.t("notice.photoFailed") });
   }
 
-  if (await markPhoto(chatId)) await bump("photo_users");
+  if (await markPhoto(chatId)) await attr.count(chatId, "photo_users");
   await bump("photo");
   await move(chatId, { id: "styles" }, { notice: T.t("notice.photoTaken") });
 }

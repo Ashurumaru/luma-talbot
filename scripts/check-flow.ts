@@ -40,13 +40,24 @@ function stub(name: string, exports: unknown): void {
   require.cache[path] = { id: path, filename: path, loaded: true, exports } as any;
 }
 
+/**
+ * Счётчики настоящие, а не пустые: воронка в разрезе метки — половина смысла
+ * четвёртой вехи, и проверить её можно только сложением реальных чисел.
+ */
+const counters: Record<string, number> = {};
+const bySource: Record<string, number> = {};
+
 stub("kv", {
   redis: fake,
   k,
   num: (v: unknown, f = 0) => (typeof v === "number" ? v : Number(v) || f),
   dayKey: () => "2026-08-31",
-  bump: async () => {},
-  bumpSrc: async () => {},
+  bump: async (event: string, by = 1) => {
+    counters[event] = (counters[event] ?? 0) + by;
+  },
+  bumpSrc: async (event: string, src: string, by = 1) => {
+    bySource[`${event}:${src}`] = (bySource[`${event}:${src}`] ?? 0) + by;
+  },
   measure: async () => {},
 });
 
@@ -690,6 +701,46 @@ async function main(): Promise<void> {
   );
   await S.setTopupFrom(buyer, "мусор");
   check((await F.originRef(buyer)).id === "home", "мусор в состоянии не роняет «Назад»");
+
+  // ── Воронка в разрезе метки ────────────────────────────────────────────────
+  /**
+   * Все метрики воронки считаются дважды: в целом и по метке. Без второго
+   * разреза цифры показывают, что происходит, но не показывают, что делать:
+   * ролик, приводящий зрителей, и ролик, приводящий покупателей, — это разные
+   * ролики, и разница обычно большая.
+   */
+  console.log("\n── Разрез по источнику " + "─".repeat(43));
+  const fromReel = 5000;
+  await S.ensureUser(fromReel);
+  await A.remember(fromReel, "/start rl_flash");
+  await A.count(fromReel, "came");
+  await A.count(fromReel, "photo_users");
+  await A.count(fromReel, "paid_users");
+
+  const noTag = 5100;
+  await S.ensureUser(noTag);
+  await A.count(noTag, "came");
+
+  check(bySource["came:rl_flash"] === 1, "приход посчитан по метке ролика");
+  check(bySource["photo_users:rl_flash"] === 1, "и селфи тоже");
+  check(bySource["paid_users:rl_flash"] === 1, "и покупка");
+  check(
+    bySource[`came:${A.DIRECT}`] === 1,
+    "пришедший без метки считается прямым заходом, а не исчезает из разреза"
+  );
+  check(
+    counters.came === 2,
+    "общий счётчик растёт вместе с разрезным, а не вместо него"
+  );
+
+  // Метка берётся из профиля, а не из апдейта: покупка через неделю после
+  // прихода не должна потерять источник.
+  await A.count(fromReel, "free_users");
+  check(
+    bySource["free_users:rl_flash"] === 1,
+    "событие через неделю после прихода помнит свой ролик"
+  );
+
 
 
 

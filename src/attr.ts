@@ -1,6 +1,7 @@
 import { SRC_ALLOWED } from "./config";
+import { bump, bumpSrc } from "./kv";
 import * as log from "./log";
-import { rememberSource } from "./store";
+import { getSource, rememberSource } from "./store";
 
 /**
  * Метка источника трафика.
@@ -54,4 +55,22 @@ export async function remember(chatId: number, payload: string | undefined): Pro
   const written = await rememberSource(chatId, src);
   log.info("attr.source", { chatId, src, first: written });
   return written;
+}
+
+/**
+ * Метка, под которой человек считается в разрезной статистике. Пришедшие
+ * без метки — тоже источник, и притом самый частый: без своего имени они
+ * просто исчезли бы из разреза, а сумма по меткам перестала бы сходиться
+ * с общим числом.
+ */
+export const DIRECT = "direct";
+
+/**
+ * Событие воронки считается дважды: в целом и в разрезе метки. Метка берётся
+ * из профиля, а не из текущего апдейта, иначе покупка через неделю после
+ * прихода потеряет источник.
+ */
+export async function count(chatId: number, event: string, by = 1): Promise<void> {
+  await bump(event, by);
+  await bumpSrc(event, (await getSource(chatId)) || DIRECT, by);
 }
