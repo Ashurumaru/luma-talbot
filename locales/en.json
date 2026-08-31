@@ -252,7 +252,8 @@
       "errors": {
         "title": "⊗ <b>Rejections</b>",
         "kie": "Provider: {today} today, {total} in total",
-        "bot": "Slow updates {slow} · gave up on the queue {busy}"
+        "bot": "Slow updates {slow} · gave up on the queue {busy}",
+        "sub": "<b>Subscription check failed {count} times — the bot is not a channel admin</b>"
       },
       "log": {
         "title": "◌ <b>Latest errors</b>",

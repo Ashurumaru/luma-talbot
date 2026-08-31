@@ -1,5 +1,6 @@
 import { Context, GrammyError, HttpError } from "grammy";
 import { WEBHOOK_TIMEOUT_MS, findPack } from "./config";
+import { install as installAdmin } from "./admin";
 import * as attr from "./attr";
 import { catchUp } from "./deliver";
 import { countTopup, currentRef, drawHere, move, originRef, startGeneration } from "./flow";
@@ -118,6 +119,14 @@ bot.use(async (ctx, next) => {
  * не проверена и документы не приняты, до экранов человек не доходит.
  */
 onboarding.install(bot);
+
+/**
+ * Админка. Ставится после ворот и до разбора текста и фотографий: она
+ * перехватывает сообщения админа, когда ждёт от него id человека или сумму,
+ * и пропускает дальше всё остальное — админ такой же покупатель и делает
+ * такие же кадры.
+ */
+installAdmin(bot);
 
 /**
  * Диагноз одной ошибки. Их три, и путать нельзя: Telegram отказал — виноват

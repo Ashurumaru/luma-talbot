@@ -13,13 +13,24 @@ import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { InlineKeyboard } from "grammy";
 import type { InlineKeyboardButton } from "grammy/types";
-import { PACKS, SINGLE_PRICE } from "../src/config";
+import {
+  GRANT_AMOUNTS,
+  GRANT_REASONS,
+  LEDGER_KEEP,
+  PACKS,
+  SINGLE_PRICE,
+  TAKE_REASON,
+} from "../src/config";
+import * as admin from "../src/admin-screens";
+import type { ErrorNote, Fail, Op } from "../src/ledger";
+import type { Dash, Health, SourceRow } from "../src/stats";
+import type { Person } from "../src/store";
 import { LOCALES, missingKeys, tr } from "../src/i18n";
 import type { Locale } from "../src/i18n";
 import { PRESETS, STYLE_ORDER } from "../src/presets";
 import * as screens from "../src/screens";
 import type { Screen } from "../src/screens";
-import { CB, stars, starsTight, styleName } from "../src/ui";
+import { ACB, CB, stars, starsTight, styleName } from "../src/ui";
 
 let failed = 0;
 function check(ok: boolean, label: string): void {
@@ -163,6 +174,258 @@ const ALL: Item[] = [
   },
 ];
 
+// ── Админка ──────────────────────────────────────────────────────────────────
+/**
+ * Служебные экраны проверяются теми же правилами, что и продуктовые: лимит
+ * в восемь кнопок, тридцать символов на лейбл и живой адрес за каждой кнопкой
+ * ломаются одинаково, а чинить их в админке некому — туда никто не жалуется.
+ *
+ * Данные выдуманные, но по форме те же, что приходят из KV.
+ */
+const HOUR = 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 7, 31, 12, 0);
+
+const SLAVA: Person = {
+  chatId: 483920112,
+  locale: "ru",
+  balance: 4,
+  status: "paid",
+  name: "Слава",
+  username: "slavafan",
+  src: "rl_flash",
+  topupFrom: "styles",
+  fails: 1,
+  createdAt: NOW - 96 * HOUR,
+  lastSeenAt: NOW - HOUR,
+};
+
+/** Без юзернейма и без имени: половина людей приходит именно такой. */
+const ANON: Person = {
+  chatId: 700100200,
+  locale: "en",
+  balance: 0,
+  status: "started",
+  name: "",
+  username: "",
+  src: "",
+  topupFrom: "",
+  fails: 0,
+  createdAt: NOW - 3 * HOUR,
+  lastSeenAt: NOW - 3 * HOUR,
+};
+
+const DASH: Dash = {
+  people: { start: 128, lang: 121, sub: 84, terms: 80, photo: 64, gen: 41, paid: 8 },
+  money: { stars: 4200, netto: 54.6, rub: 4641, cost: 12.3, sold: 155, spent: 96, refunded: 7 },
+  frames: { done: 288, failed: 12, freeToday: 37, freeCap: 100 },
+  today: { start: 12, gen: 34, paid: 3, stars: 940 },
+};
+
+const OPS: Op[] = [
+  { at: NOW - 3 * HOUR, delta: 0, kind: "free", ref: "flash" },
+  { at: NOW - 2 * HOUR, delta: 10, kind: "buy", ref: "p10" },
+  { at: NOW - 2 * HOUR + 60000, delta: -1, kind: "spend", ref: "editorial" },
+  { at: NOW - HOUR, delta: 1, kind: "back", ref: "таймаут" },
+  { at: NOW - HOUR + 60000, delta: 3, kind: "grant", ref: "bonus", by: 1 },
+  { at: NOW - 30 * 60000, delta: -1, kind: "take", ref: "fix", by: 1 },
+];
+
+const FAILS: Fail[] = [
+  {
+    at: NOW - HOUR,
+    chatId: SLAVA.chatId,
+    style: "flash",
+    cost: 1,
+    wasFree: false,
+    reason: "таймаут",
+    back: true,
+  },
+  {
+    at: NOW - 5 * HOUR,
+    chatId: ANON.chatId,
+    style: null,
+    cost: 0,
+    wasFree: true,
+    reason: "не запустился",
+    back: false,
+  },
+];
+
+const HEALTH: Health = {
+  queue: { size: 3, oldestMs: 7 * 60 * 1000 },
+  speed: { frameMs: 42_000, kieMs: 1_200 },
+  errors: { kie: 12, kieToday: 2, slow: 1, busy: 0, sub: 4 },
+  today: { gen: 34, done: 31, failed: 3 },
+};
+
+const ERRORS: ErrorNote[] = [
+  {
+    at: NOW - 20 * 60000,
+    rid: "a3f9d1",
+    where: "kie.failed",
+    detail: "kie /api/v1/jobs/createTask: 422 model name not supported",
+    chatId: SLAVA.chatId,
+  },
+  {
+    at: NOW - 3 * HOUR,
+    rid: "7c1e04",
+    where: "telegram.error",
+    detail: "GrammyError: Bad Request: message to edit not found",
+    chatId: ANON.chatId,
+  },
+];
+
+const SOURCES: SourceRow[] = [
+  { src: "rl_flash", came: 64, photo: 40, gen: 31, paid: 6 },
+  { src: "th01", came: 41, photo: 12, gen: 9, paid: 0 },
+  { src: "direct", came: 23, photo: 12, gen: 8, paid: 2 },
+];
+
+ALL.push(
+  {
+    id: "admin",
+    title: "Админка: дашборд",
+    screen: (locale) =>
+      admin.dashboard({ T: tr(locale), dash: DASH, users: 128, fails: 12 }),
+  },
+  {
+    id: "admin.calm",
+    title: "Админка: сбоев нет",
+    screen: (locale) =>
+      admin.dashboard({
+        T: tr(locale),
+        dash: { ...DASH, frames: { ...DASH.frames, failed: 0 } },
+        users: 128,
+        fails: 0,
+      }),
+  },
+  {
+    id: "admin.health",
+    title: "Здоровье: очередь растёт, провайдер сыплется",
+    screen: (locale) =>
+      admin.health({ T: tr(locale), health: HEALTH, errors: ERRORS, fails: 12 }),
+  },
+  {
+    id: "admin.health.calm",
+    title: "Здоровье: всё тихо",
+    screen: (locale) =>
+      admin.health({
+        T: tr(locale),
+        health: {
+          queue: { size: 0, oldestMs: 0 },
+          speed: { frameMs: 0, kieMs: 0 },
+          errors: { kie: 0, kieToday: 0, slow: 0, busy: 0, sub: 0 },
+          today: { gen: 0, done: 0, failed: 0 },
+        },
+        errors: [],
+        fails: 0,
+      }),
+  },
+  {
+    id: "admin.srcs",
+    title: "Источники: какой ролик приводит покупателей",
+    screen: (locale) => admin.sources({ T: tr(locale), rows: SOURCES }),
+  },
+  {
+    id: "admin.srcs.empty",
+    title: "Источники: меток ещё нет",
+    screen: (locale) => admin.sources({ T: tr(locale), rows: [] }),
+  },
+  {
+    id: "admin.fails",
+    title: "Лог сбоев",
+    screen: (locale) =>
+      admin.fails({
+        T: tr(locale),
+        rows: [
+          { fail: FAILS[0], person: SLAVA },
+          { fail: FAILS[1], person: ANON },
+        ],
+        people: [SLAVA, ANON],
+        total: 12,
+      }),
+  },
+  {
+    id: "admin.fails.empty",
+    title: "Лог сбоев: пусто",
+    screen: (locale) => admin.fails({ T: tr(locale), rows: [], people: [], total: 0 }),
+  },
+  {
+    id: "admin.users",
+    title: "Последние люди",
+    screen: (locale) =>
+      admin.users({ T: tr(locale), rows: [SLAVA, ANON], people: [SLAVA, ANON], total: 128 }),
+  },
+  {
+    id: "admin.find",
+    title: "Поиск человека",
+    input: true,
+    screen: (locale) => admin.find({ T: tr(locale) }),
+  },
+  {
+    id: "admin.card",
+    title: "Карточка: сбой уже возмещён ботом",
+    screen: (locale) =>
+      admin.card({
+        T: tr(locale),
+        person: SLAVA,
+        ops: OPS,
+        opsTotal: LEDGER_KEEP,
+        fails: [FAILS[0]],
+        freeSpent: true,
+        hasPhoto: true,
+        owed: 1,
+        owedReturned: true,
+        backTo: ACB.fails,
+      }),
+  },
+  {
+    id: "admin.card.owed",
+    title: "Карточка: обработка человеку не вернулась",
+    screen: (locale) =>
+      admin.card({
+        T: tr(locale),
+        person: ANON,
+        ops: [],
+        opsTotal: 0,
+        fails: [FAILS[1]],
+        freeSpent: true,
+        hasPhoto: false,
+        owed: 1,
+        owedReturned: false,
+        backTo: ACB.users,
+      }),
+  },
+  {
+    id: "admin.reason",
+    title: "За что начисляем",
+    screen: (locale) =>
+      admin.reason({ T: tr(locale), person: SLAVA, reasons: GRANT_REASONS }),
+  },
+  {
+    id: "admin.amount",
+    title: "Сколько начислить",
+    screen: (locale) =>
+      admin.amount({
+        T: tr(locale),
+        person: SLAVA,
+        reason: "fail",
+        amounts: GRANT_AMOUNTS,
+      }),
+  },
+  {
+    id: "admin.amount.take",
+    title: "Сколько списать",
+    screen: (locale) =>
+      admin.amount({
+        T: tr(locale),
+        person: SLAVA,
+        reason: TAKE_REASON,
+        amounts: GRANT_AMOUNTS,
+      }),
+  }
+);
+
 // ── Проверки ─────────────────────────────────────────────────────────────────
 
 const STYLED = new Set(["primary", "success", "danger"]);
@@ -185,6 +448,18 @@ const ROUTES: (string | RegExp)[] = [
   CB.TOPUP_RE,
   CB.RUN_RE,
   CB.BUY_RE,
+  ACB.home,
+  ACB.health,
+  ACB.srcs,
+  ACB.fails,
+  ACB.users,
+  ACB.find,
+  ACB.CARD_RE,
+  ACB.PHOTO_RE,
+  ACB.REASON_RE,
+  ACB.AMOUNT_RE,
+  ACB.CUSTOM_RE,
+  ACB.APPLY_RE,
 ];
 
 function routed(data: string): boolean {
@@ -394,7 +669,14 @@ for (const locale of LOCALES) {
   for (const id of STYLE_ORDER) {
     for (const part of ["name", "pick", "about"]) T.t(`style.${id}.${part}`);
   }
-  for (const key of ["frame", "task", "newcomer", "payment", "second", "minute", "hour", "time"]) {
+  for (const reason of [...GRANT_REASONS, TAKE_REASON]) {
+    for (const part of ["icon", "name", "about", "user"]) T.t(`admin.reason.${reason}.${part}`);
+  }
+  for (const status of ["started", "onboarded", "shot", "paid"]) T.t(`admin.status.${status}`);
+  T.t("admin.fails.returned");
+  T.t("admin.fails.owed");
+  T.t("admin.grant.message");
+  for (const key of ["frame", "frameAcc", "task", "newcomer", "payment", "second", "minute", "hour", "time"]) {
     T.plural(`unit.${key}`, 1);
     T.plural(`unit.${key}`, 3);
     T.plural(`unit.${key}`, 5);
