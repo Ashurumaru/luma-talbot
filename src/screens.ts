@@ -140,15 +140,26 @@ export interface HomeState extends Base, Money {
   name?: string;
   /** Фото уже лежит: до результата остаётся одно нажатие. */
   hasPhoto: boolean;
+  /** Человек уже получал кадр. Корень для него — рабочий экран, а не приветствие. */
+  shot: boolean;
 }
 
+/**
+ * Корень. Он же приветствие — но только пока человек не получил первый кадр.
+ *
+ * После кадра корень становится рабочим экраном, на который возвращаются
+ * по десять раз подряд, и «Привет, Слава» на каждом возврате из приветствия
+ * превращается в навязчивость. Имя тут единственное место персонализации
+ * во всём продукте, и оно должно остаться приятным.
+ */
 export function home(s: HomeState): Screen {
   const T = tr(s.locale);
+  const greet = s.name && !s.shot;
   return {
     text: compose(
       s.notice,
       [
-        s.name ? T.t("home.hello", { name: esc(s.name) }) : T.t("home.title"),
+        greet ? T.t("home.hello", { name: esc(s.name ?? "") }) : T.t("home.title"),
         T.t("home.lead"),
       ],
       // С фото человек уже в шаге от результата, без фото шаг — это фотография.
@@ -156,7 +167,7 @@ export function home(s: HomeState): Screen {
       [factLine(T, s.balance, s.freeLeft), T.t("home.calm")],
       T.t("common.bridge")
     ),
-    reply_markup: homeKeyboard(T, s.hasPhoto),
+    reply_markup: homeKeyboard(T, s.hasPhoto, s.shot),
   };
 }
 
@@ -289,7 +300,7 @@ export function topup(s: TopupState): Screen {
           discount: T.num(BEST_DISCOUNT),
           best: perFrameStars(T, best),
         }),
-        factLine(T, s.balance, s.freeLeft),
+        factLine(T, s.balance, s.freeLeft, true),
       ],
       T.t("topup.objection"),
       T.t("common.bridge")

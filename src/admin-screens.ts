@@ -1,5 +1,12 @@
 import { InlineKeyboard } from "grammy";
-import { GRANT_MAX, GrantReason, LEDGER_KEEP, TAKE_REASON, signOf } from "./config";
+import {
+  GRANT_MAX,
+  GrantReason,
+  LEDGER_KEEP,
+  TAKE_REASON,
+  isKnownReason,
+  signOf,
+} from "./config";
 import { Tr, esc } from "./i18n";
 import type { ErrorNote, Fail, Op } from "./ledger";
 import { PRESETS } from "./presets";
@@ -57,9 +64,17 @@ function styleOf(T: Tr, id: keyof typeof PRESETS | null): string {
   return id === null ? T.t("admin.noStyle") : `${PRESETS[id].icon} ${styleName(T, id)}`;
 }
 
+/**
+ * Причина сбоя. Свои причины лежат в журнале идентификаторами и переводятся
+ * здесь, чужие — сообщение провайдера — показываются как есть.
+ */
+function failReason(T: Tr, reason: string): string {
+  return isKnownReason(reason) ? T.t(`admin.fail.${reason}`) : esc(reason);
+}
+
 /** «бесплатная» или «1 обработка» — сбой стоил либо права, либо баланса. */
 function costOf(T: Tr, f: Fail): string {
-  return f.wasFree ? T.t("admin.card.freeSpent") : frames(T, f.cost);
+  return f.wasFree ? T.t("admin.freeOne") : frames(T, f.cost);
 }
 
 /**
@@ -248,7 +263,9 @@ export function health(s: HealthState): Screen {
         }),
         // Проверка подписки падает только тогда, когда у бота отобрали права
         // админа в канале. Строка появляется вместе с проблемой.
-        errors.sub > 0 ? T.t("admin.health.errors.sub", { count: T.num(errors.sub) }) : "",
+        errors.sub > 0
+          ? T.t("admin.health.errors.sub", { count: T.plural("unit.time", errors.sub) })
+          : "",
       ],
       [
         T.t("admin.health.log.title"),
@@ -304,7 +321,7 @@ export function fails(s: FailsState): Screen {
       name: nameOf(T, r.person),
       style: styleOf(T, r.fail.style),
       cost: costOf(T, r.fail),
-      reason: esc(r.fail.reason),
+      reason: failReason(T, r.fail.reason),
       back: T.t(r.fail.back ? "admin.fails.returned" : "admin.fails.owed"),
     })
   );
@@ -397,7 +414,7 @@ export function sources(s: SourcesState): Screen {
       src: esc(r.src),
       start: T.num(r.came),
       photo: T.num(r.photo),
-      gen: T.num(r.gen),
+      free: T.num(r.free),
       paid: T.num(r.paid),
     })
   );
@@ -482,7 +499,7 @@ function opText(T: Tr, op: Op): string {
     case "free":
       return T.t("admin.op.free", { style: styleOf(T, styleKey(op.ref)) });
     case "back":
-      return T.t("admin.op.back", { reason: esc(op.ref) });
+      return T.t("admin.op.back", { reason: failReason(T, op.ref) });
     case "grant":
       return T.t("admin.op.grant", { reason: reasonName(T, op.ref) });
     case "take":
@@ -503,9 +520,14 @@ function reasonName(T: Tr, ref: string): string {
   return known.includes(ref) ? T.t(`admin.reason.${ref}.name`) : esc(ref);
 }
 
-/** «+5» / «−1». Знак обязателен: без него история не читается. */
+/**
+ * «+5» / «−1». Знак обязателен: без него история не читается.
+ *
+ * Ноль — прочерк, а не «0»: бесплатная баланс не двигала, и цифра в столбце
+ * знаковых чисел читалась бы как настоящая операция на ноль обработок.
+ */
 function opAmount(T: Tr, op: Op): string {
-  return op.delta === 0 ? "0" : T.signed(op.delta);
+  return op.delta === 0 ? T.t("common.none") : T.signed(op.delta);
 }
 
 /**
@@ -528,7 +550,7 @@ export function card(s: CardState): Screen {
       when: T.when(f.at),
       style: styleOf(T, f.style),
       cost: costOf(T, f),
-      reason: esc(f.reason),
+      reason: failReason(T, f.reason),
       back: T.t(f.back ? "admin.fails.returned" : "admin.fails.owed"),
     })
   );

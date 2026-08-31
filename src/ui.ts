@@ -109,10 +109,12 @@ export function styleName(T: Tr, id: StyleId): string {
  * Оффер дублируется до самой траты, а не только на входе: человек приходит
  * из ролика и до экрана оплаты может не дойти вовсе.
  */
-export function factLine(T: Tr, balance: number, freeLeft: boolean): string {
+export function factLine(T: Tr, balance: number, freeLeft: boolean, short = false): string {
   if (freeLeft) return T.t("common.free");
   if (balance > 0) return T.t("common.left", { frames: frames(T, balance) });
-  return T.t("common.empty", { price: stars(T, SINGLE_PRICE) });
+  // На экране пакетов цена стоит и в подзаголовке, и на каждой кнопке:
+  // повторять её третий раз значит писать одно и то же три раза подряд.
+  return short ? T.t("common.out") : T.t("common.empty", { price: stars(T, SINGLE_PRICE) });
 }
 
 // ── callback_data ────────────────────────────────────────────────────────────
@@ -259,10 +261,13 @@ export function termsKeyboard(T: Tr): InlineKeyboard {
  * до результата одно нажатие, без фото главное — прислать фото, а кнопка ведёт
  * смотреть примеры.
  */
-export function homeKeyboard(T: Tr, hasPhoto: boolean): InlineKeyboard {
+export function homeKeyboard(T: Tr, hasPhoto: boolean, shot: boolean): InlineKeyboard {
   const kb = new InlineKeyboard();
   if (hasPhoto) {
-    kb.text(T.t("button.again"), CB.again).primary().row();
+    // «Ещё раз» — только тому, кто уже снимал. Человеку, который просто
+    // прислал селфи и вернулся на корень, «ещё раз» обещает повтор того,
+    // чего не было.
+    kb.text(T.t(shot ? "button.again" : "button.pick"), CB.again).primary().row();
     kb.text(T.t("button.newphoto"), CB.newphoto).row();
   } else {
     kb.text(T.t("button.gallery"), CB.styles).primary().row();

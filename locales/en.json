@@ -16,6 +16,7 @@
     "free": "Your first shot is free.",
     "left": "{frames} left.",
     "empty": "You are out of shots. One costs {price}, packs cost less.",
+    "out": "No shots left.",
     "none": "—"
   },
 
@@ -62,7 +63,7 @@
   "style": {
     "head": "{icon} <b>{name}</b>",
     "same": "<i>Face, skin, hair, clothes and background — not a single edit.</i>",
-    "bridge": { "ask": "Send a selfie and I will shoot it like this ⌄" },
+    "bridge": { "ask": "Send a selfie and I will shoot it like this. Or keep browsing ⌄" },
 
     "flash": {
       "name": "Night flash",
@@ -107,7 +108,7 @@
   "topup": {
     "title": "⭐ <b>Packs</b>",
     "lead": "One shot costs {price}. Packs cost less.",
-    "offer": "The top pack is {discount}% off: {best} per shot.",
+    "offer": "The top pack is {discount}% cheaper: {best} per shot.",
     "objection": "<i>Stars are bought inside Telegram: tap a pack and pay in one step.</i>"
   },
 
@@ -143,6 +144,7 @@
     "accept": "I accept",
     "gallery": "See the looks",
     "again": "Again, another look",
+    "pick": "Pick a look",
     "newphoto": "New selfie",
     "run": "Shoot in this look",
     "nextStyle": "Next look",
@@ -211,6 +213,7 @@
   "admin": {
     "idOnly": "id {id}",
     "noStyle": "no look",
+    "freeOne": "the free one",
 
     "home": {
       "title": "◎ <b>Panel</b>",
@@ -253,7 +256,7 @@
         "title": "⊗ <b>Rejections</b>",
         "kie": "Provider: {today} today, {total} in total",
         "bot": "Slow updates {slow} · gave up on the queue {busy}",
-        "sub": "<b>Subscription check failed {count} times — the bot is not a channel admin</b>"
+        "sub": "<b>Subscription check failed {count} — the bot is not a channel admin</b>"
       },
       "log": {
         "title": "◌ <b>Latest errors</b>",
@@ -284,7 +287,7 @@
       "title": "◔ <b>Sources</b>",
       "empty": "No tags yet. Links without a tag count as a direct visit.",
       "lead": "Today, per tag.",
-      "line": "<code>{src}</code> · came {start} · selfie {photo} · shot {gen} · paid {paid}",
+      "line": "<code>{src}</code> · came {start} · selfie {photo} · free {free} · paid {paid}",
       "hint": "<i>A tag is written on the first start and never changes.</i>"
     },
 

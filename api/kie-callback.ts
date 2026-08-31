@@ -1,7 +1,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { CALLBACK_SECRET } from "../src/config";
+import { CALLBACK_SECRET, FAIL_PROVIDER } from "../src/config";
 import { parseTaskData, taskIdOf } from "../src/kie";
 import { deliverTask, refundTask } from "../src/deliver";
+
 import * as log from "../src/log";
 import { withChatLock } from "../src/queue";
 import { getTask } from "../src/store";
@@ -49,7 +50,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (info.state === "success" && info.urls.length > 0) {
           await deliverTask(taskId, task, info.urls[0]);
         } else {
-          await refundTask(taskId, task, info.failMsg ?? String(body?.msg ?? "fail"));
+          // Сообщение провайдера, если он его прислал. Пусто — свой
+          // идентификатор: в журнале не должно оказаться пустой причины.
+          const said = info.failMsg ?? (body?.msg ? String(body.msg) : "");
+          await refundTask(taskId, task, said || FAIL_PROVIDER);
         }
       });
 

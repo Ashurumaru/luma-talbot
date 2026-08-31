@@ -14,6 +14,8 @@ import { join } from "path";
 import { InlineKeyboard } from "grammy";
 import type { InlineKeyboardButton } from "grammy/types";
 import {
+  FAIL_START,
+  FAIL_TIMEOUT,
   GRANT_AMOUNTS,
   GRANT_REASONS,
   LEDGER_KEEP,
@@ -83,7 +85,7 @@ const ALL: Item[] = [
     title: "Вход: бесплатная на месте, фото нет",
     root: true,
     funnel: true,
-    screen: (locale) => screens.home({ locale, ...FREE, name: "Слава", hasPhoto: false }),
+    screen: (locale) => screens.home({ locale, ...FREE, name: "Слава", hasPhoto: false, shot: false }),
   },
   {
     id: "home.photo",
@@ -96,15 +98,16 @@ const ALL: Item[] = [
         ...PAID,
         name: "Слава",
         hasPhoto: true,
+        shot: false,
         notice: tr(locale).t("notice.photoTaken"),
       }),
   },
   {
     id: "home.empty",
-    title: "Вход: обработки кончились",
+    title: "Вход после кадра: обработки кончились, имени уже нет",
     root: true,
     funnel: true,
-    screen: (locale) => screens.home({ locale, ...EMPTY, name: "Слава", hasPhoto: true }),
+    screen: (locale) => screens.home({ locale, ...EMPTY, name: "Слава", hasPhoto: true, shot: true }),
   },
   {
     id: "styles.browse",
@@ -225,7 +228,7 @@ const OPS: Op[] = [
   { at: NOW - 3 * HOUR, delta: 0, kind: "free", ref: "flash" },
   { at: NOW - 2 * HOUR, delta: 10, kind: "buy", ref: "p10" },
   { at: NOW - 2 * HOUR + 60000, delta: -1, kind: "spend", ref: "editorial" },
-  { at: NOW - HOUR, delta: 1, kind: "back", ref: "таймаут" },
+  { at: NOW - HOUR, delta: 1, kind: "back", ref: FAIL_TIMEOUT },
   { at: NOW - HOUR + 60000, delta: 3, kind: "grant", ref: "bonus", by: 1 },
   { at: NOW - 30 * 60000, delta: -1, kind: "take", ref: "fix", by: 1 },
 ];
@@ -237,7 +240,7 @@ const FAILS: Fail[] = [
     style: "flash",
     cost: 1,
     wasFree: false,
-    reason: "таймаут",
+    reason: FAIL_TIMEOUT,
     back: true,
   },
   {
@@ -246,7 +249,7 @@ const FAILS: Fail[] = [
     style: null,
     cost: 0,
     wasFree: true,
-    reason: "не запустился",
+    reason: FAIL_START,
     back: false,
   },
 ];
@@ -276,9 +279,9 @@ const ERRORS: ErrorNote[] = [
 ];
 
 const SOURCES: SourceRow[] = [
-  { src: "rl_flash", came: 64, photo: 40, gen: 31, paid: 6 },
-  { src: "th01", came: 41, photo: 12, gen: 9, paid: 0 },
-  { src: "direct", came: 23, photo: 12, gen: 8, paid: 2 },
+  { src: "rl_flash", came: 64, photo: 40, free: 31, paid: 6 },
+  { src: "th01", came: 41, photo: 12, free: 9, paid: 0 },
+  { src: "direct", came: 23, photo: 12, free: 8, paid: 2 },
 ];
 
 ALL.push(

@@ -1,5 +1,12 @@
 import { InputFile } from "grammy";
-import { FAILS_BEFORE_ALERT, SUPPORT_URL, SWEEP_AFTER_SEC, TIMEOUT_SEC } from "./config";
+import {
+  FAILS_BEFORE_ALERT,
+  FAIL_PROVIDER,
+  FAIL_TIMEOUT,
+  SUPPORT_URL,
+  SWEEP_AFTER_SEC,
+  TIMEOUT_SEC,
+} from "./config";
 import { refund } from "./billing";
 import { move } from "./flow";
 import { tr } from "./i18n";
@@ -212,10 +219,8 @@ export async function settleTask(taskId: string, now = Date.now()): Promise<Sett
     return "gone";
   }
 
-  const T = tr(await getLocale(task.chatId));
-
   if (now - task.createdAt > TIMEOUT_SEC * 1000) {
-    await refundTask(taskId, task, T.t("admin.fail.timeout"));
+    await refundTask(taskId, task, FAIL_TIMEOUT);
     return "refunded";
   }
   if (now - task.createdAt < SWEEP_AFTER_SEC * 1000) return "pending";
@@ -226,7 +231,7 @@ export async function settleTask(taskId: string, now = Date.now()): Promise<Sett
     return "delivered";
   }
   if (info.state === "fail") {
-    await refundTask(taskId, task, info.failMsg ?? T.t("admin.fail.generation"));
+    await refundTask(taskId, task, info.failMsg ?? FAIL_PROVIDER);
     return "refunded";
   }
   return "pending";

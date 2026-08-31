@@ -1,5 +1,5 @@
 import { Context } from "grammy";
-import { CALLBACK_SECRET, PUBLIC_URL } from "./config";
+import { CALLBACK_SECRET, FAIL_START, PUBLIC_URL } from "./config";
 import { charge, refund } from "./billing";
 import * as hub from "./hub";
 import { tr } from "./i18n";
@@ -50,6 +50,9 @@ async function context(chatId: number) {
     freeLeft: !freeSpent,
     hasPhoto: photo,
     name: user.name,
+    // «Снимал» и «платил» — обе стадии после первого кадра: платящим человек
+    // становится, уже увидев результат.
+    shot: user.status === "shot" || user.status === "paid",
   };
 }
 
@@ -72,7 +75,7 @@ export async function render(
     case "terms":
       return screens.terms(base);
     case "home":
-      return screens.home({ ...base, ...money, name: c.name, hasPhoto: c.hasPhoto });
+      return screens.home({ ...base, ...money, name: c.name, hasPhoto: c.hasPhoto, shot: c.shot });
     case "styles":
       return screens.styles({ ...base, ...money, hasPhoto: c.hasPhoto });
     case "style":
@@ -202,7 +205,7 @@ export async function startGeneration(chatId: number, style: StyleId): Promise<v
     taskId = await createTask(promptOf(style), photo.kieUrl, callbackUrl());
   } catch (e) {
     // До провайдера не дошло — возвращаем ровно то, что сняли, и отпускаем замок.
-    await refund(chatId, charged.cost, charged.wasFree, T.t("admin.fail.start"));
+    await refund(chatId, charged.cost, charged.wasFree, FAIL_START);
     await store.releaseGenLock(chatId, lock);
     await bump("gen_failed");
     await ledger.logFail({
@@ -211,7 +214,7 @@ export async function startGeneration(chatId: number, style: StyleId): Promise<v
       style,
       cost: charged.cost,
       wasFree: charged.wasFree,
-      reason: T.t("admin.fail.start"),
+      reason: FAIL_START,
       back: true,
     });
     await notifyOwner(`createTask (${styleName(T, style)}) упал у ${chatId}: ${String(e)}`);

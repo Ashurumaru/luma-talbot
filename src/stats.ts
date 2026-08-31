@@ -98,7 +98,8 @@ export interface SourceRow {
   src: string;
   came: number;
   photo: number;
-  gen: number;
+  /** Потратило бесплатную. Именно это, а не любой кадр: так задано скоупом. */
+  free: number;
   paid: number;
 }
 
@@ -123,7 +124,7 @@ export async function sourceFunnel(day = dayKey()): Promise<SourceRow[]> {
         src,
         came: num(values[base]),
         photo: num(values[base + 1]),
-        gen: num(values[base + 2]),
+        free: num(values[base + 2]),
         paid: num(values[base + 3]),
       };
     })

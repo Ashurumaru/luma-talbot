@@ -245,14 +245,14 @@ async function main(): Promise<void> {
   await S.trySpend(USER, 1);
   await L.record(USER, "spend", -1, "editorial");
   await S.credit(USER, 1);
-  await L.record(USER, "back", 1, "таймаут");
+  await L.record(USER, "back", 1, "timeout");
   await L.logFail({
     at: Date.now(),
     chatId: USER,
     style: "editorial",
     cost: 1,
     wasFree: false,
-    reason: "таймаут",
+    reason: "timeout",
     back: true,
   });
 
@@ -268,7 +268,10 @@ async function main(): Promise<void> {
 
   await press(OWNER, "Сбои обработок");
   show("Лог сбоев");
-  check(current(OWNER)!.text.includes("таймаут"), "сбой виден в логе");
+  check(
+    current(OWNER)!.text.includes("таймаут"),
+    "причина сбоя переведена на месте показа, а не сложена в журнал переведённой"
+  );
   check(current(OWNER)!.text.includes("Глянец"), "и стиль назван по-человечески, а не id");
   check(has(OWNER, "@slavafan"), "человек из сбоя — кнопкой");
 

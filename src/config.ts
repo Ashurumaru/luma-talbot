@@ -285,6 +285,25 @@ export const TERMS_CONSENT_URL =
 export const SRC_MAX_LEN = 64;
 export const SRC_ALLOWED = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * Отчего сбой. Это идентификаторы, а не текст: журнал переживает и смену
+ * локали читателя, и правку формулировок.
+ *
+ * Английский админ, читающий русскую строку «таймаут» из чужого сбоя, —
+ * ровно то, что получается, если складывать в журнал уже переведённое.
+ * Всё, что не из этого списка, — сообщение самого провайдера, и оно
+ * показывается как есть.
+ */
+export const FAIL_START = "start";
+export const FAIL_TIMEOUT = "timeout";
+export const FAIL_PROVIDER = "generation";
+
+const KNOWN_REASONS = [FAIL_START, FAIL_TIMEOUT, FAIL_PROVIDER];
+
+export function isKnownReason(v: string): boolean {
+  return KNOWN_REASONS.includes(v);
+}
+
 // ── Админка ──────────────────────────────────────────────────────────────────
 /**
  * Кто, кроме владельца, видит админку. Список chat_id через запятую.
