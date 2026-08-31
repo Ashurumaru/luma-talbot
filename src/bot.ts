@@ -487,9 +487,6 @@ export async function onPhoto(ctx: Context, fileId: string, mgid: string): Promi
  */
 bot.on("message", async (ctx) => {
   const chatId = ctx.chat.id;
-  await ensureUser(chatId);
-  await remember(ctx);
-
   const intake = classify(ctx);
   const T = tr(await getLocale(chatId));
 
