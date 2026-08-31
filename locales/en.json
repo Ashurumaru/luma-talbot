@@ -1,6 +1,7 @@
 {
   "unit": {
     "frame":    { "one": "shot", "other": "shots" },
+    "frameAcc": { "one": "shot", "other": "shots" },
     "task":     { "one": "task", "other": "tasks" },
     "newcomer": { "one": "new", "other": "new" },
     "payment":  { "one": "payment", "other": "payments" },

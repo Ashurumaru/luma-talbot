@@ -35,6 +35,19 @@ export function frames(T: Tr, n: number): string {
   return T.plural("unit.frame", n);
 }
 
+/**
+ * «списал 1 обработку», «добавил 5 обработок» — там, где глагол требует
+ * винительного падежа.
+ *
+ * Отдельная форма, а не подстановка именительного: «Списал 1 обработка»
+ * читается как машинный перевод, и первое, о чём подумает человек, — что
+ * с деньгами тут так же небрежно. В английском обе формы совпадают, и это
+ * ровно та причина, по которой падеж живёт в локали, а не в коде.
+ */
+export function framesAcc(T: Tr, n: number): string {
+  return T.plural("unit.frameAcc", n);
+}
+
 export function tasks(T: Tr, n: number): string {
   return T.plural("unit.task", n);
 }

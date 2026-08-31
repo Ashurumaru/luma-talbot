@@ -10,6 +10,7 @@ import {
   cacheSub,
   cachedSub,
   forgetSub,
+  freeSpent,
   getLocale,
   hasConsent,
   hasEverPaid,
@@ -96,21 +97,29 @@ export async function isSubscribed(chatId: number): Promise<boolean> {
  * положении: он заплатил, и требовать от него подписку — способ получить
  * возврат и жалобу вместо повторной покупки.
  */
-export async function needsGate(chatId: number, at: "onboarding" | "free"): Promise<boolean> {
+export async function needsGate(
+  chatId: number,
+  at: "onboarding" | "generation"
+): Promise<boolean> {
   if (!CHANNEL_ID) return false;
+  // Оплативший не перепроверяется никогда: он заплатил, и требовать от него
+  // подписку — способ получить возврат и жалобу вместо повторной покупки.
   if (await hasEverPaid(chatId)) return false;
 
-  const here = SUB_GATE === "before" ? at === "onboarding" || at === "free" : at === "free";
-  if (!here) return false;
+  if (at === "onboarding") return SUB_GATE === "before" && !(await isSubscribed(chatId));
 
-  return !(await isSubscribed(chatId));
+  // Перед обработкой ворота стоят по разные стороны от бесплатной:
+  // `before` спрашивает до неё, `after_free` — после того, как она потрачена.
+  const spent = await freeSpent(chatId);
+  const here = SUB_GATE === "before" ? !spent : spent;
+  return here && !(await isSubscribed(chatId));
 }
 
 /** Какие ворота человек ещё не прошёл. null — можно к приветствию. */
 export async function pendingGate(chatId: number): Promise<Gate | null> {
   if (!(await hasLocale(chatId))) return "lang";
   // Ворота подписки в онбординге существуют только в положении `before`.
-  if (SUB_GATE === "before" && (await needsGate(chatId, "onboarding"))) return "gate";
+  if (await needsGate(chatId, "onboarding")) return "gate";
   // Согласие проверяется на каждом входе, а не только при первом старте:
   // сменилась версия документов — человек проходит эти ворота заново.
   if (!(await hasConsent(chatId, TERMS_VERSION))) return "terms";

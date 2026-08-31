@@ -423,11 +423,6 @@ export async function getPhoto(chatId: number): Promise<PhotoRef | null> {
   };
 }
 
-/** Ссылка протухла — обновляем её на месте, не трогая ни fileId, ни альбом. */
-export async function refreshPhotoUrl(chatId: number, kieUrl: string): Promise<void> {
-  await redis.hset(k.photo(chatId), { kieUrl, uploadedAt: Date.now() });
-  await redis.expire(k.photo(chatId), PHOTO_TTL_SEC);
-}
 
 export async function hasPhoto(chatId: number): Promise<boolean> {
   return (await redis.exists(k.photo(chatId))) === 1;

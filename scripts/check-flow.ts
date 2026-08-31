@@ -135,12 +135,41 @@ let channelBroken = false;
 stub("telegram", { bot: { api } });
 stub("owner", { notifyOwner: async () => {}, isOwner: () => false, isAdmin: () => false });
 
+// ── Провайдер ────────────────────────────────────────────────────────────────
+
+let kieDown = false;
+let taskCounter = 0;
+const kieCalls: { prompt: string; imageUrl: string; callback: string }[] = [];
+/** Что провайдер ответит на вопрос «готово?», когда коллбэк не дошёл. */
+let recordState: "generating" | "success" | "fail" = "generating";
+let recordCalls = 0;
+
+stub("kie", {
+  uploadImage: async () => "https://kie.test/selfie.jpg",
+  createTask: async (prompt: string, imageUrl: string, callback: string) => {
+    if (kieDown) throw new Error("kie 500");
+    kieCalls.push({ prompt, imageUrl, callback });
+    return `task-${++taskCounter}`;
+  },
+  recordInfo: async () => {
+    recordCalls++;
+    return recordState === "success"
+      ? { state: "success", urls: ["https://kie.test/out.jpg"] }
+      : { state: recordState, urls: [], failMsg: "провайдер отказался" };
+  },
+  parseTaskData: (d: any) => d,
+  taskIdOf: (b: any) => String(b?.taskId ?? ""),
+});
+
 const S = require("../src/store") as typeof import("../src/store");
 const F = require("../src/flow") as typeof import("../src/flow");
+const D = require("../src/deliver") as typeof import("../src/deliver");
 const O = require("../src/onboarding") as typeof import("../src/onboarding");
 const A = require("../src/attr") as typeof import("../src/attr");
 const P = require("../src/presets") as typeof import("../src/presets");
 const { tr } = require("../src/i18n") as typeof import("../src/i18n");
+const { FREE_DAILY_CAP, SWEEP_AFTER_SEC, TIMEOUT_SEC } =
+  require("../src/config") as typeof import("../src/config");
 
 // ── Проверки ─────────────────────────────────────────────────────────────────
 
@@ -370,10 +399,13 @@ async function main(): Promise<void> {
   // Отписка после онбординга: бесплатная требует подписку, платный баланс — нет.
   subscribers.delete(fresh);
   await S.forgetSub(fresh);
-  check((await O.needsGate(fresh, "free")) === true, "отписался — бесплатная просит подписку");
+  check(
+    (await O.needsGate(fresh, "generation")) === true,
+    "отписался — обработка снова просит подписку"
+  );
   await S.markPaid(fresh);
   check(
-    (await O.needsGate(fresh, "free")) === false,
+    (await O.needsGate(fresh, "generation")) === false,
     "оплативший не перепроверяется никогда: иначе это возврат и жалоба"
   );
   check((await O.pendingGate(fresh)) === null, "и на ворота онбординга его тоже не выгоняет");
@@ -409,8 +441,14 @@ async function main(): Promise<void> {
     "и на онбординге подписка не спрашивается"
   );
   check(
-    (await after.needsGate(late, "free")) === true,
-    "зато встаёт перед обработкой, когда бесплатная уже израсходована"
+    (await after.needsGate(late, "generation")) === false,
+    "бесплатная выдаётся без ворот: в этом весь смысл положения"
+  );
+
+  await S.claimFree(late);
+  check(
+    (await after.needsGate(late, "generation")) === true,
+    "а вот следующая обработка ворота уже показывает: бесплатная израсходована"
   );
 
   // ── Метка источника ────────────────────────────────────────────────────────
@@ -431,6 +469,179 @@ async function main(): Promise<void> {
     "второй заход по другой ссылке источник первого касания не переписал"
   );
   check((await S.getSource(tagged)) === "th01", "и в профиле осталась первая");
+
+  // ── Обработка ──────────────────────────────────────────────────────────────
+  /**
+   * Порядок шагов тут не стиль, а деньги: списание идёт ДО обращения
+   * к провайдеру. Обратный порядок даёт бесплатные кадры при падении между
+   * шагами и не восстанавливается по логам.
+   */
+  const shooter = 3000;
+  await S.ensureUser(shooter);
+  await S.setLocale(shooter, "ru");
+  await S.recordConsent(shooter, "2026-08-18");
+  subscribers.add(shooter);
+  await S.setPhoto(shooter, "file-9", "https://kie.test/selfie.jpg", "");
+
+  chat.length = 0;
+  await F.move(shooter, { id: "styles" });
+  await F.startGeneration(shooter, "flash");
+  show("Нажали «Ночная вспышка»");
+  check(chat.length === 1, "экран переехал вниз, а не удвоился");
+  check(chat[0].buttons.length === 0, "во время обработки нажимать нечего");
+  check(chat[0].text.includes("бесплатная"), "человек видит, что списана бесплатная");
+  check(kieCalls.length === 1, "задача ушла провайдеру ровно одна");
+  check(
+    kieCalls[0].prompt === P.promptOf("flash"),
+    "в модель уехал промпт того самого стиля, целиком"
+  );
+  check(
+    kieCalls[0].imageUrl === "https://kie.test/selfie.jpg",
+    "и ссылка на селфи, а не прямая ссылка Telegram с токеном бота"
+  );
+  check((await S.freeSpent(shooter)) === true, "бесплатная списана ДО обращения к провайдеру");
+
+  // Двойное нажатие: замок пускает одного.
+  await F.startGeneration(shooter, "film");
+  check(kieCalls.length === 1, "второе нажатие не создало второй задачи");
+  check(chat.length === 1, "и не добавило сообщений");
+
+  // Кадр приехал.
+  const firstTask = await S.getTask("task-1");
+  await D.deliverTask("task-1", firstTask!, "https://kie.test/out.jpg");
+  show("Кадр выдан");
+  check(chat.length === 2, "кадр и экран под ним — два объекта ленты");
+  check(chat[0].kind === "photo", "кадр выше экрана");
+  check(
+    chat[0].text.includes(T.t("style.flash.name")),
+    "подпись под кадром — название стиля, одной строкой"
+  );
+  check(screens().length === 1, "у кадра своей клавиатуры нет");
+  check((await S.isGenerating(shooter)) === false, "замок отпущен");
+  check(
+    (await S.getTask("task-1"))!.status === "done",
+    "статус задачи перешёл в done и назад не вернётся"
+  );
+
+  // Двойной коллбэк.
+  const beforeSecond = chat.length;
+  await D.deliverTask("task-1", firstTask!, "https://kie.test/out.jpg");
+  check(chat.length === beforeSecond, "второй коллбэк по той же задаче кадр не удвоил");
+
+  // Бесплатная кончилась, баланс пуст: человек уезжает в пакеты, ничего не списав.
+  chat.length = 0;
+  await F.move(shooter, { id: "styles" });
+  await F.startGeneration(shooter, "golden");
+  show("Обработки кончились");
+  check(kieCalls.length === 1, "к провайдеру не пошли: платить нечем");
+  check(chat.length === 1, "и лента не выросла");
+  check(chat[0].buttons.some((b) => b.includes("299")), "показан экран пакетов с ценами");
+  check((await S.getBalance(shooter)) === 0, "баланс не ушёл в минус");
+  check((await S.isGenerating(shooter)) === false, "замок отпущен");
+
+  // Купили пакет — обработка списывается с баланса.
+  await S.credit(shooter, 3);
+  await F.startGeneration(shooter, "golden");
+  check((await S.getBalance(shooter)) === 2, "списана ровно одна обработка");
+  check(kieCalls.length === 2, "и задача ушла провайдеру");
+  check(kieCalls[1].prompt === P.promptOf("golden"), "промпт того стиля, который нажали");
+
+  // Технический сбой: обработка возвращается на баланс.
+  const failedTask = await S.getTask("task-2");
+  await D.refundTask("task-2", failedTask!, "тест");
+  show("Кадр не получился");
+  check((await S.getBalance(shooter)) === 3, "обработка вернулась на баланс");
+  check((await S.isGenerating(shooter)) === false, "замок отпущен");
+  check(
+    (await S.getTask("task-2"))!.status === "refunded",
+    "и задача больше не может быть выдана"
+  );
+
+  // Провайдер недоступен на createTask: списание откатывается тут же.
+  kieDown = true;
+  const beforeDown = await S.getBalance(shooter);
+  await F.startGeneration(shooter, "haze");
+  show("Провайдер недоступен");
+  check((await S.getBalance(shooter)) === beforeDown, "обработка не пропала");
+  check((await S.isGenerating(shooter)) === false, "замок отпущен и после отказа провайдера");
+  kieDown = false;
+
+  // ── Возврат бесплатной ─────────────────────────────────────────────────────
+  /** Бесплатной возвращается право, а не баланс: подарок остаётся подарком. */
+  const gifted = 3100;
+  await S.ensureUser(gifted);
+  await S.setLocale(gifted, "ru");
+  subscribers.add(gifted);
+  await S.setPhoto(gifted, "file-8", "https://kie.test/selfie.jpg", "");
+  await F.startGeneration(gifted, "studio");
+  check((await S.freeSpent(gifted)) === true, "бесплатная потрачена");
+  const giftTask = `task-${taskCounter}`;
+  await D.refundTask(giftTask, (await S.getTask(giftTask))!, "тест");
+  check((await S.freeSpent(gifted)) === false, "после сбоя право на бесплатную вернулось");
+  check((await S.getBalance(gifted)) === 0, "а на баланс при этом ничего не упало");
+
+  // ── Потолок бесплатных на сегодня ──────────────────────────────────────────
+  const capped = 3200;
+  await S.ensureUser(capped);
+  await S.setLocale(capped, "ru");
+  subscribers.add(capped);
+  await S.setPhoto(capped, "file-7", "https://kie.test/selfie.jpg", "");
+  // Забиваем суточный потолок до отказа.
+  for (let i = 0; i < FREE_DAILY_CAP; i++) await S.takeDailyFree("2026-08-31", FREE_DAILY_CAP);
+  chat.length = 0;
+  await F.startGeneration(capped, "editorial");
+  show("Бесплатные на сегодня разобрали");
+  check(chat[0].text.includes("разобрали"), "человек видит честный текст, а не ошибку");
+  check(chat[0].buttons.some((b) => b.includes("299")), "и кнопку пакета на том же экране");
+  check((await S.freeSpent(capped)) === false, "право на бесплатную осталось при нём");
+
+  // ── Коллбэк не дошёл ───────────────────────────────────────────────────────
+  /**
+   * Худший из реальных сценариев: обработка списана, кадр нарисован, а вебхук
+   * потерялся. Крон на бесплатном Vercel придёт только ночью — значит забрать
+   * кадр обязано следующее действие самого человека.
+   */
+  const lost = 3300;
+  await S.ensureUser(lost);
+  await S.setLocale(lost, "ru");
+  subscribers.add(lost);
+  await S.credit(lost, 2);
+  await S.setPhoto(lost, "file-6", "https://kie.test/selfie.jpg", "");
+  await S.claimFree(lost);
+  chat.length = 0;
+  recordState = "generating";
+  recordCalls = 0;
+  await F.startGeneration(lost, "flash");
+  const lostId = `task-${taskCounter}`;
+
+  await D.catchUp(lost);
+  check(recordCalls === 0, "сразу после старта провайдера не дёргаем: коллбэк ещё в пути");
+
+  // Прошло полторы минуты, коллбэка нет, а кадр давно готов.
+  await fake.hset(k.task(lostId), { createdAt: Date.now() - (SWEEP_AFTER_SEC + 5) * 1000 });
+  recordState = "success";
+  await D.catchUp(lost);
+  show("Коллбэк не дошёл, человек вернулся в бот");
+  check(recordCalls === 1, "спросили у провайдера ровно один раз");
+  check(chat[0].kind === "photo", "кадр всё-таки выдан");
+  check(screens().length === 1, "и экран по-прежнему один");
+  check((await S.getBalance(lost)) === 1, "обработка списана один раз, а не дважды");
+
+  await D.catchUp(lost);
+  check(recordCalls === 1, "выданный кадр второй раз у провайдера не спрашивается");
+
+  // Кадр не приедет никогда: обработка возвращается без крона.
+  recordState = "generating";
+  await F.startGeneration(lost, "film");
+  const deadId = `task-${taskCounter}`;
+  await fake.hset(k.task(deadId), { createdAt: Date.now() - (TIMEOUT_SEC + 5) * 1000 });
+  const beforeDead = await S.getBalance(lost);
+  await D.catchUp(lost);
+  show("Кадр не приехал за таймаут");
+  check((await S.getBalance(lost)) === beforeDead + 1, "просроченная обработка вернулась");
+  check(recordCalls === 1, "просроченную задачу у провайдера не спрашиваем — сразу возврат");
+  check((await S.isGenerating(lost)) === false, "и замок отпущен");
+
 
 
   console.log(failed === 0 ? "\nВсё сошлось." : `\nПровалено проверок: ${failed}`);

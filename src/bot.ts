@@ -1,7 +1,8 @@
 import { Context, GrammyError, HttpError } from "grammy";
 import { WEBHOOK_TIMEOUT_MS } from "./config";
 import * as attr from "./attr";
-import { currentRef, drawHere, move } from "./flow";
+import { catchUp } from "./deliver";
+import { countTopup, currentRef, drawHere, move, startGeneration } from "./flow";
 import { classify, uploadPhoto } from "./intake";
 import { isNotModified } from "./hub";
 import { tr } from "./i18n";
@@ -60,6 +61,7 @@ bot.use(async (ctx, next) => {
       if (chatId === undefined) return await next();
       await withChatLock(chatId, async () => {
         await next();
+        await catchUpQuietly(chatId);
       });
     } catch (e) {
       // Ошибка разбирается здесь, а не в `bot.catch`: тот срабатывает уже за
@@ -283,12 +285,6 @@ bot.callbackQuery(CB.TOPUP_RE, async (ctx) => {
   await drawHere(ctx, { id: "topup", from });
 });
 
-/** Показы считаем все, людей — по разу: воронка меряется людьми. */
-async function countTopup(chatId: number): Promise<void> {
-  await bump("topup_views");
-  if (await markTopupShown(chatId)) await bump("topup_users");
-}
-
 /**
  * «Новое фото». Фото сбрасывается, баланс остаётся: он привязан к человеку,
  * а не к кадру.
@@ -300,6 +296,31 @@ bot.callbackQuery(CB.newphoto, async (ctx) => {
   await clearPhoto(chatId);
   await drawHere(ctx, { id: "home" }, { notice: T.t("notice.newphoto") });
 });
+
+/**
+ * Нажатие на стиль. От присланного фото до результата — одно нажатие, и это
+ * оно. Двойное нажатие безопасно: замок обработки пускает одного, а кнопки
+ * исчезают из перерисованного экрана «обрабатываю».
+ */
+bot.callbackQuery(CB.RUN_RE, async (ctx) => {
+  const chatId = ctx.chat!.id;
+  const style = ctx.match![1];
+  await ctx.answerCallbackQuery();
+  if (!isStyleId(style)) return drawHere(ctx, { id: "styles" });
+  await startGeneration(chatId, style);
+});
+
+/**
+ * Сбой добора не должен ронять обработку апдейта: человек нажал кнопку и своё
+ * получил, а недошедший кадр подберёт следующий заход или крон.
+ */
+async function catchUpQuietly(chatId: number): Promise<void> {
+  try {
+    await catchUp(chatId);
+  } catch (e) {
+    log.error("catchUp", e, { chatId });
+  }
+}
 
 // ── Фотография ───────────────────────────────────────────────────────────────
 /**

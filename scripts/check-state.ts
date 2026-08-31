@@ -250,13 +250,6 @@ async function main(): Promise<void> {
     photo?.fileId === "file-1" && photo.mgid === "album-7",
     "file_id и альбом лежат рядом со ссылкой: протухшую можно перезалить молча"
   );
-  await S.refreshPhotoUrl(chat, "https://kie.test/b.jpg");
-  const fresh = await S.getPhoto(chat);
-  check(
-    fresh?.kieUrl === "https://kie.test/b.jpg" && fresh.fileId === "file-1",
-    "перезаливка обновила ссылку, не тронув file_id"
-  );
-
   await S.credit(chat, 5);
   await S.clearPhoto(chat);
   check(
