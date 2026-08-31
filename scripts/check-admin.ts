@@ -129,6 +129,8 @@ const S = require("../src/store") as typeof import("../src/store");
 const L = require("../src/ledger") as typeof import("../src/ledger");
 const A = require("../src/admin") as typeof import("../src/admin");
 const LOG = require("../src/log") as typeof import("../src/log");
+const { tr } = require("../src/i18n") as typeof import("../src/i18n");
+const { GRANT_MAX } = require("../src/config") as typeof import("../src/config");
 
 A.install(bot);
 
@@ -351,7 +353,12 @@ async function main(): Promise<void> {
   await press(OWNER, "Своя сумма");
   await bot.handleUpdate(says(OWNER, "999999"));
   check((await S.getBalance(USER)) === 7, "сумма выше потолка не прошла");
-  check(current(OWNER)!.text.includes("⊗"), "и объяснила, что не так");
+  check(
+    current(OWNER)!.text.includes(
+      tr("ru").t("admin.notice.badAmount", { max: tr("ru").num(GRANT_MAX) })
+    ),
+    "и объяснила, что не так"
+  );
 
   // ── Селфи человека ─────────────────────────────────────────────────────────
   // Жалоба «это не я» разбирается только тем, что человек прислал. Ссылка

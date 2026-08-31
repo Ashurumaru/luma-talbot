@@ -155,13 +155,15 @@ export function home(s: HomeState): Screen {
   return {
     text: compose(
       s.notice,
-      [
-        greet ? T.t("home.hello", { name: esc(s.name ?? "") }) : T.t("home.title"),
-        T.t("home.lead"),
-      ],
+      // Строку про то, что это за продукт, читают один раз. Тому, кто уже
+      // снимал, корень нужен как рабочий экран, и повтор оффера над каждой
+      // кнопкой превращает его в лендинг.
+      greet
+        ? [T.t("home.hello", { name: esc(s.name ?? "") }), T.t("home.lead")]
+        : T.t("home.title"),
       // С фото человек уже в шаге от результата, без фото шаг — это фотография.
       T.t(s.hasPhoto ? "home.ready" : "home.ask"),
-      [factLine(T, s.balance, s.freeLeft), T.t("home.calm")]
+      factLine(T, s.balance, s.freeLeft)
     ),
     reply_markup: homeKeyboard(T, s.hasPhoto, s.shot),
   };
@@ -196,7 +198,7 @@ export function welcome(s: WelcomeState): Screen {
         s.name ? T.t("welcome.hello", { name: esc(s.name) }) : T.t("welcome.title"),
         T.t("welcome.lead"),
       ],
-      [factLine(T, s.balance, s.freeLeft), T.t("welcome.calm")]
+      factLine(T, s.balance, s.freeLeft)
     ),
     reply_markup: homeKeyboard(T, false, false),
     ...(EXAMPLE_GRID_URL ? { photo: EXAMPLE_GRID_URL } : {}),
@@ -233,7 +235,7 @@ export function styles(s: StylesState): Screen {
       [T.t("styles.title"), T.t("styles.lead")],
       items,
       factLine(T, s.balance, s.freeLeft),
-      T.t(s.hasPhoto ? "styles.bridge.pick" : "styles.bridge.browse")
+      !s.hasPhoto && T.t("styles.ask")
     ),
     reply_markup: stylesKeyboard(T, s.hasPhoto),
     ...(EXAMPLE_GRID_URL ? { photo: EXAMPLE_GRID_URL } : {}),
@@ -264,10 +266,10 @@ export function style(s: StyleState): Screen {
       [
         T.t("style.head", { icon: PRESETS[s.style].icon, name: styleName(T, s.style) }),
         T.t(`style.${s.style}.about`),
+        T.t("style.same"),
       ],
-      T.t("style.same"),
       factLine(T, s.balance, s.freeLeft),
-      !s.hasPhoto && T.t("style.bridge.ask")
+      !s.hasPhoto && T.t("style.ask")
     ),
     reply_markup: styleKeyboard(T, s.style, s.hasPhoto),
     ...(url ? { photo: url } : {}),
@@ -285,8 +287,7 @@ export interface BusyState extends Base {
 
 /**
  * Клавиатуры нет намеренно: пока кадр готовится, нажимать нечего, и двойное
- * нажатие физически невозможно. Мостика тоже нет — показывать ⌄ в пустоту
- * нельзя.
+ * нажатие физически невозможно.
  */
 export function busy(s: BusyState): Screen {
   const T = tr(s.locale);
@@ -381,10 +382,12 @@ export function deleteConfirm(s: DeleteState): Screen {
     text: compose(
       s.notice,
       [T.t("delete.title"), T.t("delete.body")],
-      s.balance > 0
-        ? T.t("delete.burns", { frames: frames(T, s.balance) })
-        : T.t("delete.empty"),
-      T.t("delete.calm")
+      [
+        s.balance > 0
+          ? T.t("delete.burns", { frames: frames(T, s.balance) })
+          : T.t("delete.empty"),
+        T.t("delete.calm"),
+      ]
     ),
     reply_markup: deleteKeyboard(T),
   };

@@ -439,7 +439,7 @@ function sourcesKeyboard(T: Tr): InlineKeyboard {
 
 /**
  * Экран ввода: главное действие тут не кнопка, а сообщение, которое админ
- * сейчас напишет. Поэтому цветных кнопок нет, а мостик уводит в поле ввода.
+ * сейчас напишет. Поэтому цветных кнопок нет.
  */
 export function find(s: Base): Screen {
   const { T } = s;
@@ -447,8 +447,7 @@ export function find(s: Base): Screen {
     text: compose(
       s.notice,
       [T.t("admin.find.title"), T.t("admin.find.body")],
-      T.t("admin.find.objection"),
-      T.t("admin.find.bridge")
+      T.t("admin.find.objection")
     ),
     reply_markup: new InlineKeyboard()
       .text(T.t("admin.button.usersPlain"), ACB.users)
@@ -696,8 +695,7 @@ export function amount(s: AmountState): Screen {
         T.t("admin.amount.why", { reason: T.t(`admin.reason.${s.reason}.name`) }),
       ],
       T.t(take ? "admin.amount.calm.take" : "admin.amount.calm.grant"),
-      T.t("admin.amount.custom", { max: T.num(GRANT_MAX) }),
-      T.t("admin.amount.bridge")
+      T.t("admin.amount.custom", { max: T.num(GRANT_MAX) })
     ),
     reply_markup: amountKeyboard(T, s.person.chatId, s.reason, s.amounts, take),
   };

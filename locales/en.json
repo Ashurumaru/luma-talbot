@@ -20,54 +20,49 @@
   },
 
   "lang": {
-    "title": "◈ <b>Язык · Language</b>"
+    "title": "<b>Язык · Language</b>"
   },
 
   "gate": {
-    "title": "◔ <b>One step</b>",
-    "body": "The bot works for channel subscribers. Subscribe and come back — the button below will check.",
-    "calm": "<i>Your first shot is free, and it is waiting right behind this screen.</i>"
+    "title": "<b>Channel subscription</b>",
+    "body": "The bot works for subscribers. Subscribe and come back, the button below will check.",
+    "calm": "Your first shot is free and it is waiting right behind this screen."
   },
 
   "terms": {
-    "title": "◎ <b>Terms</b>",
+    "title": "<b>Terms</b>",
     "body": "Three short documents before we start.",
-    "offer": "• <a href=\"{url}\">Public offer</a>",
-    "privacy": "• <a href=\"{url}\">Privacy policy</a>",
-    "consent": "• <a href=\"{url}\">Consent to personal data processing</a>",
+    "offer": "<a href=\"{url}\">Public offer</a>",
+    "privacy": "<a href=\"{url}\">Privacy policy</a>",
+    "consent": "<a href=\"{url}\">Consent to personal data processing</a>",
     "age": "<i>By continuing you confirm that you are 18 or older and accept the terms of service. The documents are in Russian.</i>"
   },
 
   "home": {
-    "title": "✦ <b>Luma Talbot</b>",
-    "hello": "✦ <b>Hi, {name}</b>",
-    "lead": "Your selfie, shot again. Same person — different light.",
-    "ask": "Send a selfie and pick the light to shoot it in.",
-    "ready": "Selfie is in. All that is left is the light.",
-    "calm": "<i>Your face, pose and background stay yours. Only light and color change.</i>"
+    "title": "<b>Luma Talbot</b>",
+    "hello": "<b>Hi, {name}</b>",
+    "lead": "Your selfie, shot again. Same person, different light.",
+    "ask": "Send a selfie, then pick the light.",
+    "ready": "Selfie is in, now pick the light."
   },
 
   "welcome": {
-    "hello": "✦ <b>Hi, {name}</b>",
-    "title": "✦ <b>Luma Talbot</b>",
-    "lead": "Send a selfie — I will offer a few kinds of light to shoot it in.",
-    "calm": "<i>Your face, pose and background stay yours. Only light and color change.</i>"
+    "hello": "<b>Hi, {name}</b>",
+    "title": "<b>Luma Talbot</b>",
+    "lead": "Send a selfie and I will shoot it again. Your face, pose and background stay yours, the light and color change."
   },
 
   "styles": {
-    "title": "◈ <b>Six looks</b>",
+    "title": "<b>Six looks</b>",
     "lead": "Each one reshoots the frame its own way.",
     "item": "{icon} <b>{name}</b> — {pick}",
-    "bridge": {
-      "pick": "Tap a look and I will shoot it ⌄",
-      "browse": "Open any of them for before and after ⌄"
-    }
+    "ask": "Send a selfie. Or open any look and see the before and after."
   },
 
   "style": {
     "head": "{icon} <b>{name}</b>",
-    "same": "<i>Face, skin, hair, clothes and background — not a single edit.</i>",
-    "bridge": { "ask": "Send a selfie and I will shoot it like this. Or keep browsing ⌄" },
+    "same": "Face, skin, hair, clothes and background stay as they are.",
+    "ask": "Send a selfie and I will shoot it like this.",
 
     "flash": {
       "name": "Night flash",
@@ -87,7 +82,7 @@
     "studio": {
       "name": "Studio portrait",
       "pick": "one big softbox, clean color",
-      "about": "A large softbox above and to one side, gentle fill on the shadow side, round catchlights in the eyes. The background falls to deep grey but stays yours — no seamless appears."
+      "about": "A large softbox above and to one side, gentle fill on the shadow side, round catchlights in the eyes. The background falls to deep grey but stays yours: no seamless appears."
     },
     "haze": {
       "name": "Haze",
@@ -102,33 +97,33 @@
   },
 
   "busy": {
-    "title": "◷ <b>Shooting again</b>",
-    "body": "Rewriting light and color. This takes 15–40 seconds.",
+    "title": "<b>Shooting</b>",
+    "body": "Rewriting light and color, this takes 15–40 seconds.",
     "free": "{style} · free shot",
     "paid": "{style} · {left} left",
-    "calm": "<i>The shot will arrive as its own message. No need to wait here.</i>"
+    "calm": "The shot will arrive as its own message, no need to wait here."
   },
 
   "topup": {
-    "title": "⭐ <b>Packs</b>",
-    "lead": "One shot costs {price}. Packs cost less.",
+    "title": "<b>Packs</b>",
+    "lead": "One shot costs {price}, packs cost less.",
     "offer": "The top pack is {discount}% cheaper: {best} per shot.",
-    "objection": "<i>Stars are bought inside Telegram: tap a pack and pay in one step.</i>"
+    "objection": "Stars are bought inside Telegram: tap a pack and pay in one step."
   },
 
   "help": {
-    "title": "◌ <b>How it works</b>",
-    "lead": "Send a selfie, pick the light — half a minute later the same frame comes back, shot again.",
-    "details": "<blockquote expandable>A shot changes light, color and texture only. Face, skin, hair, clothes, background and crop stay exactly as they were — that is the one thing this bot has to guarantee.\n\nYour selfie is not stored: it lives about a day in temporary storage and deletes itself. The finished frame stays only in your chat.\n\nIf a shot fails for a technical reason, it comes back to your balance on its own. A shot that arrived but did not please you is not a failure, and it stays spent.\n\n/delete removes your profile, balance and history.</blockquote>",
-    "support": "<i>If something broke, write to me — button below.</i>"
+    "title": "<b>How it works</b>",
+    "lead": "Send a selfie and pick the light. Half a minute later the same frame comes back, shot again.",
+    "details": "<blockquote expandable>A shot changes light, color and texture. Face, skin, hair, clothes, background and crop stay exactly as they were.\n\nYour selfie is not stored: it lives about a day in temporary storage and deletes itself. The finished frame stays only in your chat.\n\nIf a shot fails for a technical reason, it comes back to your balance on its own. If the shot arrived but you did not like it, it stays spent.\n\n/delete removes your profile, balance and history.</blockquote>",
+    "support": "If something broke, write to support."
   },
 
   "delete": {
-    "title": "⊘ <b>Delete everything</b>",
+    "title": "<b>Delete everything</b>",
     "body": "Your profile, balance, history and the record of your consent will go.",
-    "burns": "You still have {frames} — they will burn.",
+    "burns": "You still have {frames}, they will burn.",
     "empty": "Your balance is empty, nothing to lose.",
-    "calm": "<i>You can come back any time, but the intro starts over.</i>"
+    "calm": "You can come back any time, but the intro starts over."
   },
 
   "frame": {
@@ -138,11 +133,11 @@
   "invoice": {
     "title": "{frames}",
     "description": "Luma Talbot top-up: {frames} at {per} per shot.",
-    "expired": "This invoice is stale. Open the packs again — /topup"
+    "expired": "This invoice is stale. Open the packs again: /topup"
   },
 
   "button": {
-    "back": "⊗ Back",
+    "back": "← Back",
     "channel": "Open the channel",
     "subcheck": "I subscribed",
     "accept": "I accept",
@@ -163,42 +158,42 @@
   },
 
   "notice": {
-    "photoTaken": "✦ Selfie taken",
-    "albumFirst": "✦ Took the first photo of the album",
-    "photoFailed": "⊗ Could not take that selfie. Send it again — nothing was charged",
-    "busyPhoto": "◷ Still finishing your last shot. Send a selfie once it arrives",
-    "newphoto": "✦ Selfie removed. Send a new one",
-    "notAPhoto": "⊗ That will not work. Send a photo",
-    "textInstead": "⊗ Words will not do it. Send a photo and pick the light with a button",
-    "unknownCommand": "⊗ I do not know that command",
-    "langSaved": "✦ Done",
-    "subOk": "✦ Thanks for subscribing",
-    "subMissing": "⊗ I do not see the subscription yet. Subscribe and tap again",
-    "termsAccepted": "✦ Accepted",
-    "deleted": "⊘ Everything deleted. Start over — /start",
-    "needPhoto": "⊗ Send a selfie first",
-    "needFrames": "⊗ You are out of shots. Grab a pack and we continue",
-    "freeOut": "◔ Today's free shots are gone. Come back tomorrow or grab a pack",
-    "freeUsed": "◔ Your free shot is spent. From here it is from a pack",
-    "subForFree": "◔ The free shot is for channel subscribers. Subscribe and it is yours",
-    "frame": "✦ Done. Charged {cost}",
-    "frameFree": "✦ Done. That was the free one",
-    "refund": "⊗ Could not shoot that frame. The shot is back on your balance — try again",
-    "refundFree": "⊗ Could not shoot that frame. Your free shot is back — try again",
-    "startFailed": "⊗ Could not start. Your shot is untouched — try again",
+    "photoTaken": "Selfie taken",
+    "albumFirst": "Took the first photo of the album",
+    "photoFailed": "Could not take that selfie. Send it again, nothing was charged",
+    "busyPhoto": "Still finishing your last shot. Send a selfie once it arrives",
+    "newphoto": "Selfie removed. Send a new one",
+    "notAPhoto": "That will not work. Send a photo",
+    "textInstead": "Words will not do it. Send a photo, you pick the light with a button",
+    "unknownCommand": "I do not know that command",
+    "langSaved": "Done",
+    "subOk": "Thanks for subscribing",
+    "subMissing": "I do not see the subscription yet. Subscribe and tap again",
+    "termsAccepted": "Accepted",
+    "deleted": "Everything deleted. Start over: /start",
+    "needPhoto": "Send a selfie first",
+    "needFrames": "You are out of shots. Grab a pack and we continue",
+    "freeOut": "Today's free shots are gone. Come back tomorrow or grab a pack",
+    "freeUsed": "Your free shot is spent. From here it comes from a pack",
+    "subForFree": "The free shot is for channel subscribers. Subscribe and it is yours",
+    "frame": "Done. Charged {cost}",
+    "frameFree": "Done. That was the free one",
+    "refund": "Could not shoot that frame. The shot is back on your balance, try again",
+    "refundFree": "Could not shoot that frame. Your free shot is back, try again",
+    "startFailed": "Could not start. Your shot is untouched, try again",
     "repeatedFails": {
-      "support": "⊗ Third failure in a row. Your shots are untouched — write to me: {url}",
-      "plain": "⊗ Third failure in a row. Your shots are untouched, I am looking into it"
+      "support": "Third failure in a row. Your shots are untouched, write to me: {url}",
+      "plain": "Third failure in a row. Your shots are untouched, I am looking into it"
     },
-    "paid": "✦ Payment went through. Added {frames}",
-    "photoGone": "⊗ That selfie expired. Send it again — nothing was charged"
+    "paid": "Payment went through. Added {frames}",
+    "photoGone": "That selfie expired. Send it again, nothing was charged"
   },
 
   "toast": {
-    "error": "That did not work. Your shots are untouched — try again",
+    "error": "That did not work. Your shots are untouched, try again",
     "outdated": "Button from an older version. Screen refreshed",
     "newphoto": "Selfie removed",
-    "invoice": "Invoice for {price} — below",
+    "invoice": "Invoice for {price} below",
     "needPhoto": "Send a selfie first",
     "subMissing": "I do not see the subscription yet",
     "freeOut": "Today's free shots are gone",
@@ -220,50 +215,50 @@
     "freeOne": "the free one",
 
     "home": {
-      "title": "◎ <b>Panel</b>",
+      "title": "<b>Panel</b>",
       "today": "Today: {start} · {gen} · {paid} · {stars} ⭐",
       "funnel": {
-        "title": "◈ <b>Funnel</b>",
+        "title": "<b>Funnel</b>",
         "line": "start {start} → language {lang} → subscription {sub} → terms {terms} → selfie {photos} → shot {gen} → payment {paid}",
         "rate": "To a shot {toGen} · to a payment {toPaid}"
       },
       "money": {
-        "title": "⭐ <b>Money</b>",
+        "title": "<b>Money</b>",
         "stars": "Received {stars} ⭐ ≈ {rub} ₽",
         "cost": "Cost ${cost} · share {share}",
         "frames": "Sold {sold} · spent {spent} · refunded {refunded}",
         "hand": "Granted by hand {granted} · taken {taken}"
       },
       "frames": {
-        "title": "✦ <b>Shots</b>",
+        "title": "<b>Shots</b>",
         "line": "Delivered {done} · failures {failed} · {share}",
         "free": "Free today {today} of {cap}"
       }
     },
 
     "health": {
-      "title": "◔ <b>Health</b>",
+      "title": "<b>Health</b>",
       "queue": {
         "calm": "The queue is empty.",
         "busy": "{tasks} in the queue, the oldest is {age}."
       },
       "speed": {
-        "title": "◈ <b>Speed</b>",
+        "title": "<b>Speed</b>",
         "empty": "No shots yet.",
         "line": "Shot {frame} · provider reply {kie}"
       },
       "today": {
-        "title": "✦ <b>Today</b>",
+        "title": "<b>Today</b>",
         "line": "Started {gen} · delivered {done} · failed {failed}"
       },
       "errors": {
-        "title": "⊗ <b>Rejections</b>",
+        "title": "<b>Rejections</b>",
         "kie": "Provider: {today} today, {total} in total",
         "bot": "Slow updates {slow} · gave up on the queue {busy}",
         "sub": "<b>Subscription check failed {count} — the bot is not a channel admin</b>"
       },
       "log": {
-        "title": "◌ <b>Latest errors</b>",
+        "title": "<b>Latest errors</b>",
         "empty": "Empty.",
         "line": "{when} <code>{rid}</code> {where} — {detail}",
         "hint": "<i>The code in brackets finds the whole event in the logs.</i>"
@@ -271,7 +266,7 @@
     },
 
     "fails": {
-      "title": "⊗ <b>Failed shots</b>",
+      "title": "<b>Failed shots</b>",
       "empty": "No failures.",
       "lead": "Showing {shown} of {total}.",
       "line": "{when} {name} · {style} · {cost} · {reason} · {back}",
@@ -281,14 +276,14 @@
     },
 
     "users": {
-      "title": "◈ <b>Latest people</b>",
+      "title": "<b>Latest people</b>",
       "empty": "No people yet.",
       "lead": "Showing {shown} of {total}.",
       "line": "{day} {name} · {balance} · {status}"
     },
 
     "srcs": {
-      "title": "◔ <b>Sources</b>",
+      "title": "<b>Sources</b>",
       "empty": "No tags yet. Links without a tag count as a direct visit.",
       "lead": "Today, per tag.",
       "line": "<code>{src}</code> · came {start} · selfie {photo} · free {free} · paid {paid}",
@@ -296,14 +291,13 @@
     },
 
     "find": {
-      "title": "◈ <b>Find a person</b>",
+      "title": "<b>Find a person</b>",
       "body": "Send a numeric id or an @username as a message.",
-      "objection": "<i>A username can be changed and handed over, so the profile confirms it itself.</i>",
-      "bridge": "Waiting for a message ⌄"
+      "objection": "<i>A username can be changed and handed over, so the profile confirms it itself.</i>"
     },
 
     "card": {
-      "title": "◎ <b>{name}</b>",
+      "title": "<b>{name}</b>",
       "who": "id {id} · {name} · since {day} · {status}",
       "balance": "Balance: {balance}",
       "streak": "Failures in a row: {fails}",
@@ -313,12 +307,12 @@
       "src": "Source: <code>{src}</code>",
       "srcNone": "Source: direct visit",
       "ops": {
-        "title": "◈ <b>History</b> — {shown} of {total}",
-        "empty": "◈ <b>History</b> — empty",
+        "title": "<b>History</b> — {shown} of {total}",
+        "empty": "<b>History</b> — empty",
         "trimmed": "<i>Keeping the last {keep} operations.</i>"
       },
       "op": "{when} {amount} · {what}",
-      "fails": { "title": "⊗ <b>Failures</b>" },
+      "fails": { "title": "<b>Failures</b>" },
       "fail": "{when} {style} · {cost} · {reason} · {back}",
       "noName": "no name"
     },
@@ -334,7 +328,7 @@
     },
 
     "reason": {
-      "title": "◈ <b>What for</b>",
+      "title": "<b>What for</b>",
       "who": "{name} · balance {balance}",
       "why": "A reason is required: in a month it is the only thing that explains the balance.",
       "item": "{icon} <b>{name}</b> — {about}",
@@ -345,15 +339,14 @@
     },
 
     "amount": {
-      "title": { "grant": "✦ <b>How much to grant</b>", "take": "⊘ <b>How much to take</b>" },
+      "title": { "grant": "<b>How much to grant</b>", "take": "<b>How much to take</b>" },
       "who": "{name} · balance {balance}",
       "why": "Reason: {reason}",
       "calm": {
         "grant": "<i>The person gets a message about it.</i>",
         "take": "<i>We do not write about taking. The balance will not go negative.</i>"
       },
-      "custom": "A custom amount — up to {max}.",
-      "bridge": "Pick an amount ⌄"
+      "custom": "A custom amount, up to {max}."
     },
 
     "photo": {
@@ -361,7 +354,7 @@
     },
 
     "grant": {
-      "message": "✦ <b>Shots added</b>\n\n{amount} are on your balance — this is {reason}.\nYou can shoot."
+      "message": "<b>Shots added</b>\n\n{amount} are on your balance, this is {reason}.\nYou can shoot."
     },
 
     "status": {
@@ -392,18 +385,18 @@
     },
 
     "notice": {
-      "granted": "✦ Granted {amount} · {reason}. Balance {balance}",
-      "taken": "⊘ Took {amount}. Balance {balance}",
-      "notFound": "⊗ No such person in the bot. Check the id or @username",
-      "askAmount": "◈ Send a number as a message — up to {max}",
-      "badAmount": "⊗ Wrong amount. A number from 1 to {max} is needed",
-      "photoShown": "✦ The selfie is above",
-      "photoGone": "⊗ The selfie is gone: the link lives about a day"
+      "granted": "Granted {amount} · {reason}. Balance {balance}",
+      "taken": "Took {amount}. Balance {balance}",
+      "notFound": "No such person in the bot. Check the id or @username",
+      "askAmount": "Send a number as a message, up to {max}",
+      "badAmount": "Wrong amount. A number from 1 to {max} is needed",
+      "photoShown": "The selfie is above",
+      "photoGone": "The selfie is gone: the link lives about a day"
     },
 
     "toast": {
       "noUser": "No such person in the bot. Check the id",
-      "nothingToTake": "The balance is already empty — nothing to take",
+      "nothingToTake": "The balance is already empty, nothing to take",
       "raced": "The balance changed just now. Open the card again",
       "askAmount": "Send a number as a message",
       "denied": "The admin panel is for the owner only",

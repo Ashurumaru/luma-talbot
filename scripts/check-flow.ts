@@ -245,7 +245,10 @@ async function main(): Promise<void> {
   show("/start");
   check(chat.length === 1, "после /start в ленте одно сообщение");
   check(chat[0].kind === "text", "корень текстовый");
-  check(chat[0].text.includes("бесплатно"), "оффер виден сразу: первая обработка бесплатна");
+  check(
+    chat[0].text.includes(T.t("common.free")),
+    "оффер виден сразу: первая обработка бесплатна"
+  );
 
   // ── Граница медийного подпотока ────────────────────────────────────────────
   /**
@@ -312,7 +315,7 @@ async function main(): Promise<void> {
   show("Фото принято");
   check(chat.length === 1, "фото не оставило второго экрана");
   check(
-    chat[0].buttons.filter((b) => b !== "⊗ Назад").length === 6,
+    chat[0].buttons.filter((b) => b !== T.t("button.back")).length === 6,
     "шесть стилей кнопками — по одному нажатию до результата"
   );
 
