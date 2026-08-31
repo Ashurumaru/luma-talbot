@@ -568,6 +568,8 @@ export const markSubscribed = (chatId: number) => once(chatId, "cSub");
 export const markConsented = (chatId: number) => once(chatId, "cTerms");
 /** true — этот человек впервые прислал фото. */
 export const markPhoto = (chatId: number) => once(chatId, "cPhoto");
+/** true — сетку примеров этому человеку ещё не дарили. */
+export const markGrid = (chatId: number) => once(chatId, "cGrid");
 /** true — этот человек впервые запустил обработку. */
 export const markGenerated = (chatId: number) => once(chatId, "cGen");
 /** true — этот человек впервые потратил бесплатную. */
@@ -576,6 +578,15 @@ export const markFreeUsed = (chatId: number) => once(chatId, "cFree");
 export const markTopupShown = (chatId: number) => once(chatId, "cTopup");
 /** true — этот человек заплатил впервые. */
 export const markPaid = (chatId: number) => once(chatId, "cPaid");
+
+/**
+ * Платил ли человек хоть раз. Отметка ставится один раз и не снимается:
+ * оплатившего не выгоняют на ворота подписки никогда, а `status` для этого
+ * не годится — он рассказывает про стадию, а не про историю.
+ */
+export async function hasEverPaid(chatId: number): Promise<boolean> {
+  return (await redis.hget(k.user(chatId), "cPaid")) !== null;
+}
 
 // ── Метка источника ──────────────────────────────────────────────────────────
 

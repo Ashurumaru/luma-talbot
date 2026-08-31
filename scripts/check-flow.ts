@@ -11,6 +11,9 @@
 process.env.PUBLIC_URL = "https://example.test";
 process.env.EXAMPLE_GRID_URL = "https://example.test/grid.jpg";
 process.env.EXAMPLE_FLASH_URL = "https://example.test/flash.jpg";
+process.env.CHANNEL_ID = "@lumatalbot";
+process.env.CHANNEL_URL = "https://t.me/lumatalbot";
+process.env.TERMS_VERSION = "2026-08-18";
 
 import { GrammyError } from "grammy";
 import { FakeRedis } from "./fake-redis";
@@ -115,16 +118,27 @@ const api = {
   async sendChatAction() {
     return true;
   },
+  /** Подписка. Бот обязан быть админом канала, иначе метод отвечает отказом. */
+  async getChatMember(_channel: string, userId: number) {
+    if (channelBroken) throw new Error("Bad Request: member list is inaccessible");
+    return { status: subscribers.has(userId) ? "member" : "left" };
+  },
 };
 
 /** Примеры лежат на чужом хостинге и однажды переедут. */
 let mediaBroken = false;
+/** Кто подписан на канал прямо сейчас. */
+const subscribers = new Set<number>();
+/** У бота отобрали права админа в канале. */
+let channelBroken = false;
 
 stub("telegram", { bot: { api } });
 stub("owner", { notifyOwner: async () => {}, isOwner: () => false, isAdmin: () => false });
 
 const S = require("../src/store") as typeof import("../src/store");
 const F = require("../src/flow") as typeof import("../src/flow");
+const O = require("../src/onboarding") as typeof import("../src/onboarding");
+const A = require("../src/attr") as typeof import("../src/attr");
 const P = require("../src/presets") as typeof import("../src/presets");
 const { tr } = require("../src/i18n") as typeof import("../src/i18n");
 
@@ -317,6 +331,108 @@ async function main(): Promise<void> {
   const empty = await F.render(free, { id: "home" });
   check(empty.text.includes("39 ⭐"), "на пустом балансе видна цена, а не пустое место");
 
+  // ── Онбординг ──────────────────────────────────────────────────────────────
+  /**
+   * Порядок ворот жёсткий и выстроен под юридическое требование, а не под
+   * удобство: язык, подписка, документы. Пройденные ворота не показываются
+   * повторно.
+   */
+  console.log("\n── Онбординг " + "─".repeat(53));
+  const fresh = 2000;
+  await S.ensureUser(fresh);
+  check((await O.pendingGate(fresh)) === "lang", "первые ворота — язык");
+
+  await S.setLocale(fresh, "ru");
+  check((await O.pendingGate(fresh)) === "gate", "вторые — подписка");
+
+  subscribers.add(fresh);
+  await S.forgetSub(fresh);
+  check(
+    (await O.pendingGate(fresh)) === "terms",
+    "подписался — экран ворот не рисуется вообще, сразу документы"
+  );
+
+  await S.recordConsent(fresh, "2026-08-18");
+  check((await O.pendingGate(fresh)) === null, "все ворота пройдены, дальше приветствие");
+  check(
+    (await O.pendingGate(fresh)) === null,
+    "вернувшийся видит приветствие сразу: пройденные ворота не повторяются"
+  );
+
+  // Сменилась версия документов — третьи ворота проходятся заново.
+  await S.recordConsent(fresh, "2026-09-01");
+  check(
+    (await O.pendingGate(fresh)) === "terms",
+    "смена версии документов вернула человека на экран согласия"
+  );
+  await S.recordConsent(fresh, "2026-08-18");
+
+  // Отписка после онбординга: бесплатная требует подписку, платный баланс — нет.
+  subscribers.delete(fresh);
+  await S.forgetSub(fresh);
+  check((await O.needsGate(fresh, "free")) === true, "отписался — бесплатная просит подписку");
+  await S.markPaid(fresh);
+  check(
+    (await O.needsGate(fresh, "free")) === false,
+    "оплативший не перепроверяется никогда: иначе это возврат и жалоба"
+  );
+  check((await O.pendingGate(fresh)) === null, "и на ворота онбординга его тоже не выгоняет");
+
+  // Бот не админ канала: проверка падает внятно, а не молча пускает всех.
+  const guest = 2100;
+  await S.ensureUser(guest);
+  await S.setLocale(guest, "ru");
+  channelBroken = true;
+  await S.forgetSub(guest);
+  check(
+    (await O.isSubscribed(guest)) === true,
+    "у бота отобрали права в канале — пускаем, но с письмом владельцу и счётчиком"
+  );
+  channelBroken = false;
+
+  // ── Положение ворот подписки ───────────────────────────────────────────────
+  /**
+   * `SUB_GATE` — переключатель, а не константа: цена решения меряется отвалом
+   * на воротах, и переставить его надо уметь за одну правку конфига.
+   */
+  console.log("\n── SUB_GATE=after_free " + "─".repeat(43));
+  const after = reload("after_free");
+  const late = 2200;
+  await S.ensureUser(late);
+  await S.setLocale(late, "ru");
+  check(
+    (await after.pendingGate(late)) === "terms",
+    "в положении after_free ворот подписки в онбординге нет вовсе"
+  );
+  check(
+    (await after.needsGate(late, "onboarding")) === false,
+    "и на онбординге подписка не спрашивается"
+  );
+  check(
+    (await after.needsGate(late, "free")) === true,
+    "зато встаёт перед обработкой, когда бесплатная уже израсходована"
+  );
+
+  // ── Метка источника ────────────────────────────────────────────────────────
+  console.log("\n── Метка источника " + "─".repeat(47));
+  check(A.parseSource("th01") === "th01", "латиница и цифры проходят");
+  check(A.parseSource("rl_flash-2") === "rl_flash-2", "подчёркивание и дефис тоже");
+  check(A.parseSource("ролик") === "", "кириллица отбрасывается молча");
+  check(A.parseSource("a".repeat(65)) === "", "длиннее 64 символов отбрасывается");
+  check(A.parseSource("th 01") === "", "пробел отбрасывается: метка едет в ключ Redis");
+  check(A.payloadOfStart("/start th01") === "th01", "аргумент команды вынут");
+  check(A.payloadOfStart("/start") === "", "голая команда даёт пустую метку");
+
+  const tagged = 2300;
+  await S.ensureUser(tagged);
+  check(await A.remember(tagged, "/start th01"), "метка записалась при первом старте");
+  check(
+    (await A.remember(tagged, "/start rl_flash")) === false,
+    "второй заход по другой ссылке источник первого касания не переписал"
+  );
+  check((await S.getSource(tagged)) === "th01", "и в профиле осталась первая");
+
+
   console.log(failed === 0 ? "\nВсё сошлось." : `\nПровалено проверок: ${failed}`);
   process.exit(failed === 0 ? 0 : 1);
 }
@@ -325,3 +441,15 @@ main().catch((e) => {
   console.error(e);
   process.exit(1);
 });
+
+/**
+ * Перечитывает онбординг с другим положением ворот. Переключатель читается
+ * из окружения при импорте, а проверить надо оба положения — иначе половина
+ * ветвления живёт вообще без прогона.
+ */
+function reload(gate: string): typeof import("../src/onboarding") {
+  process.env.SUB_GATE = gate;
+  delete require.cache[require.resolve("../src/config")];
+  delete require.cache[require.resolve("../src/onboarding")];
+  return require("../src/onboarding");
+}

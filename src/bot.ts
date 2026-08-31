@@ -1,5 +1,6 @@
 import { Context, GrammyError, HttpError } from "grammy";
-import { EXAMPLE_GRID_URL, WEBHOOK_TIMEOUT_MS } from "./config";
+import { WEBHOOK_TIMEOUT_MS } from "./config";
+import * as attr from "./attr";
 import { currentRef, drawHere, move } from "./flow";
 import { classify, uploadPhoto } from "./intake";
 import { isNotModified } from "./hub";
@@ -7,6 +8,7 @@ import { tr } from "./i18n";
 import { bump } from "./kv";
 import * as log from "./log";
 import { notifyOwner } from "./owner";
+import * as onboarding from "./onboarding";
 import { isStyleId } from "./presets";
 import { withChatLock } from "./queue";
 import { bot } from "./telegram";
@@ -15,9 +17,11 @@ import {
   ensureUser,
   getLocale,
   getPhoto,
+  getUser,
   isGenerating,
   markPhoto,
   markTopupShown,
+  purgeUser,
   setPhoto,
   setTopupFrom,
   touchUser,
@@ -68,6 +72,34 @@ bot.use(async (ctx, next) => {
     }
   });
 });
+
+/**
+ * Профиль и метка источника — раньше ворот и раньше любого экрана.
+ *
+ * Метка пишется до онбординга не для порядка: отвалившийся на подписке иначе
+ * не попадёт ни в одну статистику, и ты не узнаешь, что именно этот ролик
+ * приводит людей, которые не доходят до продукта.
+ */
+bot.use(async (ctx, next) => {
+  const chatId = ctx.chat?.id;
+  if (chatId === undefined) return next();
+
+  await ensureUser(chatId);
+  await remember(ctx);
+
+  const text = ctx.message?.text;
+  if (text?.startsWith("/start")) {
+    await bump("start");
+    await attr.remember(chatId, text);
+  }
+  await next();
+});
+
+/**
+ * Трое ворот. Ставятся здесь, до всего продукта: пока язык не выбран, подписка
+ * не проверена и документы не приняты, до экранов человек не доходит.
+ */
+onboarding.install(bot);
 
 /**
  * Диагноз одной ошибки. Их три, и путать нельзя: Telegram отказал — виноват
@@ -157,33 +189,55 @@ async function remember(ctx: Context): Promise<void> {
  * вниз: остаться выше собственной команды он не может.
  */
 
+/**
+ * Сюда доходит только тот, кто прошёл ворота: профиль, метка и онбординг
+ * отработали выше. Повторный /start ничего не сбрасывает и не дарит снова.
+ */
 bot.command("start", async (ctx) => {
-  const chatId = ctx.chat.id;
-  const isNew = await ensureUser(chatId);
-  await remember(ctx);
-  await bump("start");
-
-  // Сетка примеров — отдельный объект в ленте и только один раз: это подарок
-  // на входе, а не экран. Повторный /start ничего не сбрасывает и не дарит
-  // снова. Пустой EXAMPLE_GRID_URL просто ничего не присылает.
-  if (isNew && EXAMPLE_GRID_URL) {
-    await ctx.replyWithPhoto(EXAMPLE_GRID_URL).catch((e) => {
-      log.error("start.exampleGrid", e);
-    });
-  }
-  await move(chatId, { id: "home" });
+  await move(ctx.chat.id, { id: "home" });
 });
 
 bot.command("help", async (ctx) => {
-  await ensureUser(ctx.chat.id);
-  await remember(ctx);
   await move(ctx.chat.id, { id: "help" });
 });
 
 bot.command("styles", async (ctx) => {
-  await ensureUser(ctx.chat.id);
-  await remember(ctx);
   await move(ctx.chat.id, { id: "styles" });
+});
+
+bot.command("topup", async (ctx) => {
+  const chatId = ctx.chat.id;
+  await setTopupFrom(chatId, "home");
+  await countTopup(chatId);
+  await move(chatId, { id: "topup", from: "home" });
+});
+
+/**
+ * Удаление данных. Единственное подтверждение во всём продукте: операция
+ * необратима, и вместе с профилем сгорает неизрасходованный баланс — об этом
+ * говорится ДО подтверждения, а не после.
+ */
+bot.command("delete", async (ctx) => {
+  await move(ctx.chat.id, { id: "delete" });
+});
+
+bot.callbackQuery(CB.deleteGo, async (ctx) => {
+  const chatId = ctx.chat!.id;
+  // Локаль читается ДО удаления: после него профиля уже нет, а попрощаться
+  // надо на языке человека.
+  const T = tr(await getLocale(chatId));
+  const before = await getUser(chatId);
+
+  await ctx.answerCallbackQuery();
+  await purgeUser(chatId);
+  await bump("deleted");
+  log.info("user.deleted", { chatId, balance: before.balance });
+
+  // Экрана больше нет и собрать его не из чего: состояние удалено. Поэтому
+  // прощание уходит обычным сообщением, без клавиатуры.
+  await ctx.api
+    .sendMessage(chatId, T.t("notice.deleted"))
+    .catch((e) => log.error("delete.goodbye", e, { chatId }));
 });
 
 // ── Навигация ────────────────────────────────────────────────────────────────
