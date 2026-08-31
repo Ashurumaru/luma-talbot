@@ -1,33 +1,46 @@
 import { Context, GrammyError, HttpError } from "grammy";
-import { WEBHOOK_TIMEOUT_MS } from "./config";
+import { WEBHOOK_TIMEOUT_MS, findPack } from "./config";
 import * as attr from "./attr";
 import { catchUp } from "./deliver";
-import { countTopup, currentRef, drawHere, move, startGeneration } from "./flow";
+import { countTopup, currentRef, drawHere, move, originRef, startGeneration } from "./flow";
 import { classify, uploadPhoto } from "./intake";
 import { isNotModified } from "./hub";
 import { tr } from "./i18n";
 import { bump } from "./kv";
 import * as log from "./log";
+import { record } from "./ledger";
 import { notifyOwner } from "./owner";
 import * as onboarding from "./onboarding";
 import { isStyleId } from "./presets";
 import { withChatLock } from "./queue";
 import { bot } from "./telegram";
 import {
+  claimPayment,
   clearPhoto,
+  credit,
   ensureUser,
   getLocale,
   getPhoto,
   getUser,
   isGenerating,
+  markPaid,
   markPhoto,
-  markTopupShown,
   purgeUser,
   setPhoto,
+  setStatus,
   setTopupFrom,
   touchUser,
 } from "./store";
-import { CB, isOrigin } from "./ui";
+import {
+  CB,
+  frames,
+  framesAcc,
+  isOrigin,
+  parsePayload,
+  payloadOf,
+  perFrameStars,
+  stars,
+} from "./ui";
 
 export { bot };
 
@@ -321,6 +334,101 @@ async function catchUpQuietly(chatId: number): Promise<void> {
     log.error("catchUp", e, { chatId });
   }
 }
+
+// ── Оплата ───────────────────────────────────────────────────────────────────
+/**
+ * Счёт — отдельный объект в ленте: он свой у Telegram, и внутрь экрана его
+ * не положить. Экран остаётся на месте: если человек передумает, пакеты рядом.
+ */
+bot.callbackQuery(CB.BUY_RE, async (ctx) => {
+  const chatId = ctx.chat!.id;
+  const T = tr(await getLocale(chatId));
+  const pack = findPack(ctx.match![1]);
+
+  if (!pack) {
+    return ctx.answerCallbackQuery({ text: T.t("invoice.expired"), show_alert: true });
+  }
+
+  const label = frames(T, pack.frames);
+  await ctx.answerCallbackQuery({ text: T.t("toast.invoice", { price: stars(T, pack.stars) }) });
+  await ctx.api.sendInvoice(
+    chatId,
+    T.t("invoice.title", { frames: label }),
+    T.t("invoice.description", { frames: label, per: perFrameStars(T, pack) }),
+    payloadOf(pack.id, chatId),
+    "XTR",
+    [{ label, amount: pack.stars }]
+  );
+  await bump("invoice_sent");
+});
+
+/**
+ * Подтверждение до списания. Отвечать обязательно и в пределах десяти секунд,
+ * иначе Telegram отменит платёж сам.
+ */
+bot.on("pre_checkout_query", async (ctx) => {
+  const ok = resolvePayload(ctx.preCheckoutQuery.invoice_payload) !== undefined;
+  const T = tr(await getLocale(ctx.from.id));
+  await ctx.answerPreCheckoutQuery(ok, ok ? undefined : T.t("invoice.expired"));
+});
+
+/** Только собственные ключи: мусор в payload не должен пройти как пакет. */
+function resolvePayload(payload: string) {
+  const parsed = parsePayload(payload);
+  if (!parsed) return undefined;
+  const pack = findPack(parsed.packId);
+  return pack ? { pack, parsed } : undefined;
+}
+
+/**
+ * Зачисление. Ключ идемпотентности ставится через `SET NX` ДО начисления,
+ * и это `telegram_payment_charge_id` — он уникален для каждого платежа.
+ *
+ * Обработки уходят тому, кто заплатил, а не тому, чей id зашит в payload:
+ * счёт можно переслать, и заплатить по нему может другой человек. Расхождение
+ * не отменяет платёж, а всего лишь попадает в лог владельцу.
+ */
+bot.on("message:successful_payment", async (ctx) => {
+  const chatId = ctx.chat.id;
+  const payment = ctx.message.successful_payment;
+  const found = resolvePayload(payment.invoice_payload);
+
+  if (!found) {
+    await notifyOwner(`Платёж с неизвестным payload от ${chatId}: ${payment.invoice_payload}`);
+    return;
+  }
+  if (!(await claimPayment(payment.telegram_payment_charge_id))) {
+    log.info("payment.duplicate", { chatId });
+    return;
+  }
+
+  const { pack, parsed } = found;
+  if (parsed.chatId !== chatId) {
+    log.warn("payment.forwarded", { chatId, invoiced: parsed.chatId });
+  }
+
+  await credit(chatId, pack.frames);
+  await setStatus(chatId, "paid");
+  // Откуда взялись обработки, видно только из журнала: баланс — просто число.
+  await record(chatId, "buy", pack.frames, pack.id);
+  await bump(`paid_${pack.id}`);
+  await bump("frames_sold", pack.frames);
+  await bump("stars_earned", pack.stars);
+  // Воронка меряется людьми: второй пакет того же человека — не второй платящий.
+  if (await markPaid(chatId)) await bump("paid_users");
+  log.info("payment.done", { chatId, pack: pack.id, stars: pack.stars });
+  await notifyOwner(
+    `💸 ${chatId} купил ${pack.frames} обработок за ${pack.stars} ⭐`
+  );
+
+  // Чек Telegram уже лёг в ленту — экран переезжает под него, и переезжает
+  // туда, откуда человек ушёл платить: воронка продолжается, а не начинается
+  // заново.
+  const T = tr(await getLocale(chatId));
+  await move(chatId, await originRef(chatId), {
+    notice: T.t("notice.paid", { frames: framesAcc(T, pack.frames) }),
+  });
+});
 
 // ── Фотография ───────────────────────────────────────────────────────────────
 /**

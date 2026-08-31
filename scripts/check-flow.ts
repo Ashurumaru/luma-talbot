@@ -167,6 +167,7 @@ const D = require("../src/deliver") as typeof import("../src/deliver");
 const O = require("../src/onboarding") as typeof import("../src/onboarding");
 const A = require("../src/attr") as typeof import("../src/attr");
 const P = require("../src/presets") as typeof import("../src/presets");
+const U = require("../src/ui") as typeof import("../src/ui");
 const { tr } = require("../src/i18n") as typeof import("../src/i18n");
 const { FREE_DAILY_CAP, SWEEP_AFTER_SEC, TIMEOUT_SEC } =
   require("../src/config") as typeof import("../src/config");
@@ -641,6 +642,55 @@ async function main(): Promise<void> {
   check((await S.getBalance(lost)) === beforeDead + 1, "просроченная обработка вернулась");
   check(recordCalls === 1, "просроченную задачу у провайдера не спрашиваем — сразу возврат");
   check((await S.isGenerating(lost)) === false, "и замок отпущен");
+
+  // ── Оплата ─────────────────────────────────────────────────────────────────
+  /**
+   * `payload` — единственный носитель того, что куплено, и из него же
+   * восстанавливается пакет. Ключ идемпотентности берётся не отсюда, а из
+   * идентификатора платежа: счёт можно оплатить дважды, и второй раз — это
+   * настоящие деньги, а не дубль вебхука.
+   */
+  console.log("\n── Оплата " + "─".repeat(56));
+  const payload = U.payloadOf("p10", 4000);
+  const parsed = U.parsePayload(payload);
+  check(parsed !== null && parsed.packId === "p10", "пакет достаётся из payload");
+  check(parsed !== null && parsed.chatId === 4000, "и адресат счёта тоже");
+  check(U.parsePayload("мусор") === null, "мусор в payload пакетом не становится");
+  check(
+    U.payloadOf("p10", 4000) !== U.payloadOf("p10", 4000),
+    "два счёта на один пакет различаются: nonce у каждого свой"
+  );
+
+  const buyer = 4000;
+  await S.ensureUser(buyer);
+  await S.setLocale(buyer, "ru");
+  const charge = "charge-1";
+  check(await S.claimPayment(charge), "первый приход платежа зачисляется");
+  await S.credit(buyer, 10);
+  check((await S.claimPayment(charge)) === false, "повтор того же вебхука — нет");
+  check((await S.getBalance(buyer)) === 10, "обработки начислены ровно один раз");
+
+  // Оплативший не выгоняется на ворота подписки никогда.
+  await S.markPaid(buyer);
+  subscribers.delete(buyer);
+  await S.forgetSub(buyer);
+  check(
+    (await O.needsGate(buyer, "generation")) === false,
+    "после покупки подписка не перепроверяется: иначе это возврат и жалоба"
+  );
+
+  // Возврат в точку выхода: человек ушёл платить из галереи — туда и вернётся.
+  await S.setTopupFrom(buyer, "styles");
+  check((await F.originRef(buyer)).id === "styles", "после оплаты вернёмся в галерею");
+  await S.setTopupFrom(buyer, "flash");
+  const back = await F.originRef(buyer);
+  check(
+    back.id === "style" && back.style === "flash",
+    "а из карточки стиля — на неё же, а не на корень"
+  );
+  await S.setTopupFrom(buyer, "мусор");
+  check((await F.originRef(buyer)).id === "home", "мусор в состоянии не роняет «Назад»");
+
 
 
 
