@@ -1,7 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import {
   EXAMPLE_GRID_URL,
-  MAX_DISCOUNT,
   PACKS,
   SINGLE_PRICE,
   SUPPORT_URL,
@@ -10,7 +9,7 @@ import {
   TERMS_PRIVACY_URL,
   exampleUrl,
 } from "./config";
-import { Tr, esc, tr } from "./i18n";
+import { esc, tr } from "./i18n";
 import type { Locale } from "./i18n";
 import { PRESETS, STYLE_ORDER, StyleId } from "./presets";
 import {
@@ -360,9 +359,3 @@ export function deleteConfirm(s: DeleteState): Screen {
     reply_markup: deleteKeyboard(T),
   };
 }
-
-/** Потолок скидки, посчитанный из лестницы. Экспортируется для проверок. */
-export { BEST_DISCOUNT, MAX_DISCOUNT };
-
-/** Переводчик наружу: экраны админки живут в своём файле, а собираются так же. */
-export type { Tr };

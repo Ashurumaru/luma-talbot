@@ -1,6 +1,6 @@
 import { Bot, Context } from "grammy";
 import { CHANNEL_ID, EXAMPLE_GRID_URL, SUB_GATE, TERMS_VERSION } from "./config";
-import { draw, drawHere, move } from "./flow";
+import { drawHere, move } from "./flow";
 import { tr } from "./i18n";
 import { bump } from "./kv";
 import * as log from "./log";
@@ -242,9 +242,4 @@ async function next(ctx: Context, chatId: number): Promise<void> {
   }
 
   await drawHere(ctx, { id: "home" });
-}
-
-/** Перерисовать ворота там, где ctx недоступен. Нужно продукту, не онбордингу. */
-export async function showGate(chatId: number, gate: Gate): Promise<void> {
-  await draw(chatId, gate === "gate" ? { id: "gate" } : { id: "terms" });
 }
