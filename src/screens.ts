@@ -87,7 +87,7 @@ const BEST_DISCOUNT = Math.round(
 export function lang(s: Base & { prefer?: string }): Screen {
   const T = tr(s.locale);
   return {
-    text: compose(s.notice, [T.t("lang.title"), T.t("lang.body")], T.t("lang.bridge")),
+    text: compose(s.notice, T.t("lang.title")),
     reply_markup: langKeyboard(s.prefer ?? ""),
   };
 }
@@ -103,8 +103,7 @@ export function gate(s: Base): Screen {
     text: compose(
       s.notice,
       [T.t("gate.title"), T.t("gate.body")],
-      T.t("gate.calm"),
-      T.t("common.bridge")
+      T.t("gate.calm")
     ),
     reply_markup: gateKeyboard(T),
   };
@@ -125,8 +124,7 @@ export function terms(s: Base): Screen {
         T.t("terms.privacy", { url: TERMS_PRIVACY_URL }),
         T.t("terms.consent", { url: TERMS_CONSENT_URL }),
       ],
-      T.t("terms.age"),
-      T.t("common.bridge")
+      T.t("terms.age")
     ),
     reply_markup: termsKeyboard(T),
   };
@@ -163,10 +161,45 @@ export function home(s: HomeState): Screen {
       ],
       // С фото человек уже в шаге от результата, без фото шаг — это фотография.
       T.t(s.hasPhoto ? "home.ready" : "home.ask"),
-      [factLine(T, s.balance, s.freeLeft), T.t("home.calm")],
-      T.t("common.bridge")
+      [factLine(T, s.balance, s.freeLeft), T.t("home.calm")]
     ),
     reply_markup: homeKeyboard(T, s.hasPhoto, s.shot),
+  };
+}
+
+// ── welcome ──────────────────────────────────────────────────────────────────
+
+export interface WelcomeState extends Base, Money {
+  /** Имя из Telegram. Персонализация только в приветствии — больше нигде. */
+  name?: string;
+}
+
+/**
+ * Первое, что человек видит после трёх ворот, — и единственное сообщение,
+ * которое там появляется.
+ *
+ * Экран медийный намеренно: сетка примеров и есть обещание продукта, а призыв
+ * прислать селфи живёт у неё в подписи. Слать картинку отдельным подарком
+ * нельзя — тогда сообщений становится два, и призыв уезжает под примеры,
+ * туда, где его никто не читает.
+ *
+ * Показывается ровно один раз, сразу после онбординга: дальше корень — рабочий
+ * экран, а не приветствие. Фото на этом шаге взяться неоткуда, ворота не
+ * пропускают ни одного сообщения, поэтому клавиатура собирается для входа.
+ */
+export function welcome(s: WelcomeState): Screen {
+  const T = tr(s.locale);
+  return {
+    text: compose(
+      s.notice,
+      [
+        s.name ? T.t("welcome.hello", { name: esc(s.name) }) : T.t("welcome.title"),
+        T.t("welcome.lead"),
+      ],
+      [factLine(T, s.balance, s.freeLeft), T.t("welcome.calm")]
+    ),
+    reply_markup: homeKeyboard(T, false, false),
+    ...(EXAMPLE_GRID_URL ? { photo: EXAMPLE_GRID_URL } : {}),
   };
 }
 
@@ -234,7 +267,7 @@ export function style(s: StyleState): Screen {
       ],
       T.t("style.same"),
       factLine(T, s.balance, s.freeLeft),
-      T.t(s.hasPhoto ? "common.bridge" : "style.bridge.ask")
+      !s.hasPhoto && T.t("style.bridge.ask")
     ),
     reply_markup: styleKeyboard(T, s.style, s.hasPhoto),
     ...(url ? { photo: url } : {}),
@@ -301,8 +334,7 @@ export function topup(s: TopupState): Screen {
         }),
         factLine(T, s.balance, s.freeLeft, true),
       ],
-      T.t("topup.objection"),
-      T.t("common.bridge")
+      T.t("topup.objection")
     ),
     reply_markup: packsKeyboard(T, s.from),
   };
@@ -326,8 +358,7 @@ export function help(s: HelpState): Screen {
       // Строка про поддержку появляется только вместе с кнопкой: без адреса
       // обещать канал связи нечем.
       SUPPORT_URL ? T.t("help.support") : "",
-      factLine(T, s.balance, s.freeLeft),
-      T.t("common.bridge")
+      factLine(T, s.balance, s.freeLeft)
     ),
     reply_markup: helpKeyboard(T),
   };
@@ -353,8 +384,7 @@ export function deleteConfirm(s: DeleteState): Screen {
       s.balance > 0
         ? T.t("delete.burns", { frames: frames(T, s.balance) })
         : T.t("delete.empty"),
-      T.t("delete.calm"),
-      T.t("common.bridge")
+      T.t("delete.calm")
     ),
     reply_markup: deleteKeyboard(T),
   };

@@ -166,8 +166,7 @@ export function dashboard(s: DashState): Screen {
           today: T.num(f.freeToday),
           cap: T.num(f.freeCap),
         }),
-      ],
-      T.t("common.bridge")
+      ]
     ),
     reply_markup: dashboardKeyboard(T, s.fails, s.users),
   };
@@ -271,8 +270,7 @@ export function health(s: HealthState): Screen {
         T.t("admin.health.log.title"),
         lines.length === 0 ? T.t("admin.health.log.empty") : lines.join("\n"),
       ],
-      lines.length > 0 && T.t("admin.health.log.hint"),
-      T.t("common.bridge")
+      lines.length > 0 && T.t("admin.health.log.hint")
     ),
     reply_markup: healthKeyboard(T, s.fails),
   };
@@ -336,8 +334,7 @@ export function fails(s: FailsState): Screen {
           : T.t("admin.fails.lead", { shown: T.num(s.rows.length), total: T.num(s.total) }),
       ],
       lines.length > 0 && lines,
-      lines.length > 0 && T.t("admin.fails.hint"),
-      T.t("common.bridge")
+      lines.length > 0 && T.t("admin.fails.hint")
     ),
     reply_markup: listKeyboard(T, s.people, ACB.fails),
   };
@@ -372,8 +369,7 @@ export function users(s: UsersState): Screen {
           ? T.t("admin.users.empty")
           : T.t("admin.users.lead", { shown: T.num(s.rows.length), total: T.num(s.total) }),
       ],
-      lines.length > 0 && lines,
-      T.t("common.bridge")
+      lines.length > 0 && lines
     ),
     reply_markup: listKeyboard(T, s.people, ACB.users),
   };
@@ -424,8 +420,7 @@ export function sources(s: SourcesState): Screen {
       s.notice,
       [T.t("admin.srcs.title"), lines.length === 0 ? T.t("admin.srcs.empty") : T.t("admin.srcs.lead")],
       lines.length > 0 && lines,
-      lines.length > 0 && T.t("admin.srcs.hint"),
-      T.t("common.bridge")
+      lines.length > 0 && T.t("admin.srcs.hint")
     ),
     reply_markup: sourcesKeyboard(T),
   };
@@ -582,8 +577,7 @@ export function card(s: CardState): Screen {
         ...ops,
       ],
       failLines.length > 0 && [T.t("admin.card.fails.title"), ...failLines],
-      s.opsTotal >= LEDGER_KEEP && T.t("admin.card.ops.trimmed", { keep: T.num(LEDGER_KEEP) }),
-      T.t("common.bridge")
+      s.opsTotal >= LEDGER_KEEP && T.t("admin.card.ops.trimmed", { keep: T.num(LEDGER_KEEP) })
     ),
     reply_markup: cardKeyboard(T, p.chatId, s),
   };
@@ -648,8 +642,7 @@ export function reason(s: ReasonState): Screen {
           name: T.t(`admin.reason.${r}.name`),
           about: T.t(`admin.reason.${r}.about`),
         })
-      ),
-      T.t("common.bridge")
+      )
     ),
     reply_markup: reasonKeyboard(T, s.person.chatId, s.reasons),
   };

@@ -12,7 +12,6 @@
   },
 
   "common": {
-    "bridge": "Pick a button below ⌄",
     "free": "Your first shot is free.",
     "left": "{frames} left.",
     "empty": "You are out of shots. One costs {price}, packs cost less.",
@@ -21,9 +20,7 @@
   },
 
   "lang": {
-    "title": "◈ <b>Язык · Language</b>",
-    "body": "Выбери язык бота.\nChoose the language.",
-    "bridge": "Русский · English ⌄"
+    "title": "◈ <b>Язык · Language</b>"
   },
 
   "gate": {
@@ -47,6 +44,13 @@
     "lead": "Your selfie, shot again. Same person — different light.",
     "ask": "Send a selfie and pick the light to shoot it in.",
     "ready": "Selfie is in. All that is left is the light.",
+    "calm": "<i>Your face, pose and background stay yours. Only light and color change.</i>"
+  },
+
+  "welcome": {
+    "hello": "✦ <b>Hi, {name}</b>",
+    "title": "✦ <b>Luma Talbot</b>",
+    "lead": "Send a selfie — I will offer a few kinds of light to shoot it in.",
     "calm": "<i>Your face, pose and background stay yours. Only light and color change.</i>"
   },
 

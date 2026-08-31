@@ -29,6 +29,7 @@ export type Ref =
   | { id: "lang"; prefer?: string }
   | { id: "gate" }
   | { id: "terms" }
+  | { id: "welcome" }
   | { id: "home" }
   | { id: "styles" }
   | { id: "style"; style: StyleId }
@@ -74,6 +75,8 @@ export async function render(
       return screens.gate(base);
     case "terms":
       return screens.terms(base);
+    case "welcome":
+      return screens.welcome({ ...base, ...money, name: c.name });
     case "home":
       return screens.home({ ...base, ...money, name: c.name, hasPhoto: c.hasPhoto, shot: c.shot });
     case "styles":

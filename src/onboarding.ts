@@ -1,5 +1,5 @@
 import { Bot, Context } from "grammy";
-import { CHANNEL_ID, EXAMPLE_GRID_URL, SUB_GATE, TERMS_VERSION } from "./config";
+import { CHANNEL_ID, SUB_GATE, TERMS_VERSION } from "./config";
 import { drawHere, move } from "./flow";
 import { tr } from "./i18n";
 import { bump } from "./kv";
@@ -231,15 +231,13 @@ async function next(ctx: Context, chatId: number): Promise<void> {
   await setStatus(chatId, "onboarded");
   await bump("onboarded");
 
-  // Сетка примеров — подарок на входе и отдельный объект в ленте, а не экран.
-  // Дарится ровно один раз и только здесь: показывать её раньше, пока человек
-  // стоит на воротах, значит потратить оффер на того, кто ещё не вошёл.
-  if (EXAMPLE_GRID_URL && (await markGrid(chatId))) {
-    await telegram.api
-      .sendPhoto(chatId, EXAMPLE_GRID_URL)
-      .catch((e) => log.error("onboarding.exampleGrid", e, { chatId }));
-    return move(chatId, { id: "home" });
-  }
+  // Приветствие — ровно одно сообщение и ровно один раз: сетка примеров
+  // картинкой, призыв прислать селфи подписью под ней. Отдельным подарком
+  // картинку слать нельзя — тогда сообщений два, и призыв уезжает под примеры.
+  //
+  // Показывать её раньше, пока человек стоит на воротах, значит потратить
+  // оффер на того, кто ещё не вошёл.
+  if (await markGrid(chatId)) return drawHere(ctx, { id: "welcome" });
 
   await drawHere(ctx, { id: "home" });
 }

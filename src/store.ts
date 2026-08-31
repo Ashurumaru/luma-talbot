@@ -563,7 +563,7 @@ export const markSubscribed = (chatId: number) => once(chatId, "cSub");
 export const markConsented = (chatId: number) => once(chatId, "cTerms");
 /** true — этот человек впервые прислал фото. */
 export const markPhoto = (chatId: number) => once(chatId, "cPhoto");
-/** true — сетку примеров этому человеку ещё не дарили. */
+/** true — приветствие с сеткой примеров этому человеку ещё не показывали. */
 export const markGrid = (chatId: number) => once(chatId, "cGrid");
 /** true — этот человек впервые запустил обработку. */
 export const markGenerated = (chatId: number) => once(chatId, "cGen");

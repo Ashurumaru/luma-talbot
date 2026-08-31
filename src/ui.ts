@@ -224,13 +224,17 @@ function urlRow(kb: InlineKeyboard, label: string, url: string): InlineKeyboard 
 
 /**
  * Экран языка не содержит текста, который надо понимать: две кнопки, каждая
- * подписана на своём языке. Порядок можно угадать по `language_code`, но выбор
- * всё равно за человеком.
+ * подписана на своём языке и своим флагом. Порядок можно угадать
+ * по `language_code`, но выбор всё равно за человеком.
+ *
+ * Флаг — единственное место во всём продукте, где эмодзи цветной: он тут
+ * не украшение, а замена тексту. Человек, попавший не в свою локаль, узнаёт
+ * кнопку по картинке быстрее, чем читает надпись.
  */
 export function langKeyboard(prefer: string): InlineKeyboard {
   const first = prefer.toLowerCase().startsWith("ru") ? "ru" : "en";
   const second = first === "ru" ? "en" : "ru";
-  const label: Record<string, string> = { ru: "Русский", en: "English" };
+  const label: Record<string, string> = { ru: "🇷🇺 Русский", en: "🇬🇧 English" };
   return new InlineKeyboard()
     .text(label[first], CB.lang(first))
     .text(label[second], CB.lang(second));
