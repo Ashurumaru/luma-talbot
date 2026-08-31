@@ -25,9 +25,20 @@ import { PRESETS, STYLE_ORDER, StyleId, isStyleId } from "./presets";
 
 // ── Валюта и числа ───────────────────────────────────────────────────────────
 
-/** «39 ⭐» — цена всегда в звёздах. */
+/** «2 739 ⭐» — цена всегда в звёздах. В тексте, где место есть. */
 export function stars(T: Tr, n: number): string {
   return `${T.num(n)} ${CURRENCY_EMOJI}`;
+}
+
+/**
+ * То же без разрядного пробела: «2739 ⭐». Только для кнопок.
+ *
+ * Лейбл лимитирован тридцатью символами по самой длинной локали, и разрядный
+ * пробел съедает один из них ни за что: в столбце одинаковых по форме чисел
+ * группировка ничего не проясняет, а перенос строки на узком экране ломает ряд.
+ */
+export function starsTight(T: Tr, n: number): string {
+  return `${T.num(n).replace(/[\s  ]/g, "")} ${CURRENCY_EMOJI}`;
 }
 
 /** «3 обработки» — баланс всегда в обработках. Человек думает кадрами. */
@@ -325,7 +336,7 @@ export function packButton(T: Tr, pack: Pack): string {
   const off = discountOf(pack);
   return T.t(off > 0 ? "button.pack.off" : "button.pack.plain", {
     frames: frames(T, pack.frames),
-    price: stars(T, pack.stars),
+    price: starsTight(T, pack.stars),
     discount: discount(T, pack),
   });
 }

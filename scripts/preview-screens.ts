@@ -7,10 +7,7 @@
  *
  *   npm run screens
  */
-process.env.EXAMPLE_GRID_URL = "https://example.test/grid.jpg";
-process.env.EXAMPLE_FLASH_URL = "https://example.test/flash.jpg";
-process.env.SUPPORT_URL = "https://t.me/lumatalbot_support";
-process.env.CHANNEL_URL = "https://t.me/lumatalbot";
+import "./preview-env";
 
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
@@ -22,7 +19,7 @@ import type { Locale } from "../src/i18n";
 import { PRESETS, STYLE_ORDER } from "../src/presets";
 import * as screens from "../src/screens";
 import type { Screen } from "../src/screens";
-import { CB, stars, styleName } from "../src/ui";
+import { CB, stars, starsTight, styleName } from "../src/ui";
 
 let failed = 0;
 function check(ok: boolean, label: string): void {
@@ -347,7 +344,7 @@ for (const locale of LOCALES) {
     const label = packRows.flat().find((b) => (b as any).callback_data === CB.buy(pack.id));
     check(Boolean(label), `topup/${locale}: у пакета ${pack.id} нет кнопки`);
     check(
-      Boolean(label && label.text.includes(stars(T, pack.stars))),
+      Boolean(label && label.text.includes(starsTight(T, pack.stars))),
       `topup/${locale}: цена пакета ${pack.id} не видна до нажатия`
     );
   }
@@ -429,6 +426,66 @@ for (const file of sources) {
   }
 }
 console.log(`\nТронуто статических ключей локали: ${touched} × ${LOCALES.length} локали`);
+
+// ── Локали не расходятся ─────────────────────────────────────────────────────
+/**
+ * Ключи в двух файлах обязаны совпадать до одного. Отсутствующий ключ ловится
+ * выше — но только у тех строк, до которых дошёл прогон. Дерево сравнивается
+ * целиком, потому что строка, добавленная в `ru` и забытая в `en`, всплывает
+ * не на прогоне, а у англоязычного человека посреди оплаты.
+ *
+ * Формы множественного числа исключены из сравнения намеренно: в русском их
+ * четыре, в английском две, и требовать совпадения тут значило бы требовать
+ * от английского несуществующих форм.
+ */
+const PLURAL_FORMS = new Set(["one", "few", "many", "other", "two", "zero"]);
+
+function keyTree(node: unknown, prefix = ""): string[] {
+  if (node === null || typeof node !== "object") return [prefix];
+  const entries = Object.entries(node as Record<string, unknown>);
+  // Таблица склонений — лист, а не ветка: её формы у каждого языка свои.
+  if (entries.length > 0 && entries.every(([name]) => PLURAL_FORMS.has(name))) {
+    return [`${prefix} (формы)`];
+  }
+  return entries.flatMap(([name, value]) =>
+    keyTree(value, prefix ? `${prefix}.${name}` : name)
+  );
+}
+
+const trees = LOCALES.map((locale) => ({
+  locale,
+  keys: new Set(
+    keyTree(JSON.parse(readFileSync(join("locales", `${locale}.json`), "utf8")))
+  ),
+}));
+
+for (const a of trees) {
+  for (const b of trees) {
+    if (a === b) continue;
+    for (const key of a.keys) {
+      check(b.keys.has(key), `${b.locale}: нет ключа «${key}», а в ${a.locale} он есть`);
+    }
+  }
+}
+console.log(`Ключей в каждой локали: ${trees[0].keys.size}`);
+
+/**
+ * Самая длинная локаль решает всё. Лимит в тридцать символов на кнопку
+ * проверяется у каждой отдельно выше, а здесь видно, где запас тоньше всего:
+ * следующая правка текста упрётся именно туда.
+ */
+let tightest = { where: "", room: 99 };
+for (const locale of LOCALES) {
+  for (const item of ALL) {
+    for (const row of rows(item.screen(locale).reply_markup)) {
+      for (const b of row) {
+        const room = 30 - b.text.length;
+        if (room < tightest.room) tightest = { where: `${locale}: «${b.text}»`, room };
+      }
+    }
+  }
+}
+console.log(`Самая длинная кнопка — ${tightest.where}, запас ${tightest.room} символов`);
 
 // Отсутствующий ключ не фолбэчится молча: прогон экранов на нём падает.
 check(missingKeys.size === 0, `нет строк: ${[...missingKeys].join(", ")}`);
