@@ -1,7 +1,11 @@
 /**
- * Прогон критичных мест состояния на заглушке KV.
- * Закрывает пункты приёмки про двойной тап, двойной коллбэк, единственный возврат
- * и единственное зачисление платежа.
+ * Прогон критичных мест состояния на заглушке KV. Без сети и без секретов.
+ *
+ * Здесь проверяются шесть денежных инвариантов из CLAUDE.md и связи сроков
+ * между собой. Ревью такие вещи не ловит: правка одного числа в config
+ * не ломает ни типы, ни экраны — только деньги.
+ *
+ *   npx tsx scripts/check-state.ts
  */
 import { FakeRedis } from "./fake-redis";
 
@@ -17,7 +21,9 @@ require.cache[kvPath] = {
     redis: fake,
     k,
     num: (v: unknown, f = 0) => (typeof v === "number" ? v : Number(v) || f),
+    dayKey: () => "2026-08-31",
     bump: async () => {},
+    bumpSrc: async () => {},
     measure: async () => {},
   },
 } as any;
@@ -26,179 +32,260 @@ const S = require("../src/store") as typeof import("../src/store");
 const {
   CHAT_LOCK_TTL_SEC,
   CHAT_LOCK_WAIT_MS,
+  FREE_DAILY_CAP,
   GEN_LOCK_TTL_SEC,
-  MODELS,
+  KIE_TIMEOUT_MS,
   PHOTO_TTL_SEC,
+  SUB_CACHE_SEC,
+  SWEEP_AFTER_SEC,
   TASK_TTL_SEC,
   TIMEOUT_SEC,
   WEBHOOK_TIMEOUT_MS,
 } = require("../src/config") as typeof import("../src/config");
 
 let failed = 0;
-function check(ok: boolean, label: string) {
+function check(ok: boolean, label: string): void {
   console.log(`${ok ? "  ok " : "FAIL "} ${label}`);
   if (!ok) failed++;
 }
 
-async function main() {
+function head(title: string): void {
+  console.log(`\n── ${title} ${"─".repeat(Math.max(0, 62 - title.length))}`);
+}
+
+const DAY = "2026-08-31";
+
+async function main(): Promise<void> {
   const chat = 777;
+
+  head("Профиль");
   await S.ensureUser(chat);
   check((await S.getUser(chat)).status === "started", "профиль создан со статусом started");
+  check((await S.getUser(chat)).locale === "ru", "локаль по умолчанию ru, пока человек не выбрал");
+  check((await S.hasLocale(chat)) === false, "но ворота языка ещё не пройдены");
 
-  // Повторный /start ничего не сбрасывает.
+  await S.setLocale(chat, "en");
+  check((await S.getLocale(chat)) === "en", "выбранная локаль запомнилась");
+  check((await S.hasLocale(chat)) === true, "и ворота языка засчитаны");
+
+  // Мусор в KV не должен пролезть в экран: набор локалей мог поменяться.
+  await fake.hset(k.user(chat), { locale: "фарси" });
+  check((await S.getLocale(chat)) === "ru", "неизвестная локаль из KV читается как ru");
+  await S.setLocale(chat, "ru");
+
   await S.credit(chat, 24);
   await S.ensureUser(chat);
   check((await S.getBalance(chat)) === 24, "повторный /start не сбросил баланс");
 
-  // Модель, источник и адрес возврата с пополнения живут в профиле.
-  check((await S.getModel(chat)) === null, "модель не выбрана — воронки ещё нет");
-  await S.setModel(chat, "nbpro");
-  await S.setSource(chat, "photo");
-  await S.setTopupFrom(chat, "nbpro");
-  const user = await S.getUser(chat);
-  check(user.model === "nbpro" && user.source === "photo", "модель и источник запомнились");
-  check(user.topupFrom === "nbpro", "«Назад» с пополнения вернёт на экран модели");
+  // ── Инвариант: баланс не уходит в минус ────────────────────────────────────
+  head("Баланс не уходит в минус");
+  check((await S.trySpend(chat, 10)) === 14, "первое списание 10: остаток 14");
+  check((await S.trySpend(chat, 14)) === 0, "второе списание 14: остаток 0");
+  check((await S.trySpend(chat, 1)) === null, "третье списание отклонено");
+  check((await S.getBalance(chat)) === 0, "баланс не ушёл в минус");
 
-  // Мусор в KV не должен пролезть в экран: реестр моделей меняется между деплоями.
-  await fake.hset(k.user(chat), { model: "nano-banana-9000" });
-  check((await S.getModel(chat)) === null, "неизвестная модель из KV читается как «не выбрана»");
-  await S.setModel(chat, "nb2");
+  // Списание — одна атомарная операция с проверкой результата, а не
+  // «прочитал, посчитал, записал»: между чтением и записью пролезает второе
+  // нажатие, и человек уходит в минус.
+  await S.credit(chat, 1);
+  const race = await Promise.all([S.trySpend(chat, 1), S.trySpend(chat, 1)]);
+  check(
+    race.filter((r) => r !== null).length === 1,
+    `две одновременные покупки за одну обработку: прошла одна (${race})`
+  );
+  check((await S.getBalance(chat)) === 0, "и баланс остался нулём, а не минус единицей");
 
-  // Двойной тап: замок пускает одного.
+  // ── Инвариант 1: двойное нажатие списывает один раз ────────────────────────
+  head("Двойное нажатие");
   const locks = await Promise.all([S.acquireGenLock(chat), S.acquireGenLock(chat)]);
   const token = locks.find(Boolean)!;
-  check(locks.filter(Boolean).length === 1, `замок генерации взят один раз (${locks})`);
+  check(locks.filter(Boolean).length === 1, `замок обработки взят один раз (${locks})`);
+  check((await S.isGenerating(chat)) === true, "стадия «идёт работа» выводится из замка");
 
   // Опоздавший возврат по старой задаче не должен снимать чужой замок.
   await S.releaseGenLock(chat, "l-чужой-токен");
   check((await S.acquireGenLock(chat)) === null, "чужой токен замок не снял");
   await S.releaseGenLock(chat, token);
-  const reacquired = await S.acquireGenLock(chat);
-  check(reacquired !== null, "свой токен замок снял");
-  await S.releaseGenLock(chat, reacquired!);
+  check((await S.isGenerating(chat)) === false, "свой токен замок снял");
 
-  // Списание: цена берётся из модели, третье списание не проходит.
-  const price = MODELS.nb2.price; // 12
-  check((await S.trySpend(chat, price)) === 12, `первое списание ${price}: остаток 12`);
-  check((await S.trySpend(chat, price)) === 0, "второе списание: остаток 0");
-  check((await S.trySpend(chat, price)) === null, "третье списание отклонено");
-  check((await S.getBalance(chat)) === 0, "баланс не ушёл в минус");
-
-  // Селфи: пятое не пролезает.
-  const slots: (number | null)[] = [];
-  for (let i = 0; i < 5; i++) slots.push(await S.reservePhotoSlot(chat));
-  check(
-    slots.filter((s) => s !== null).length === 4 && slots[4] === null,
-    `принято 4 слота, пятый отклонён (${slots.join(",")})`
-  );
-
-  // Задача: модель и промпт лежат в ней, а не берутся из состояния при выдаче —
-  // человек мог за это время выбрать другую модель.
-  await S.createTaskRecord("t1", chat, "nbpro", "кот в скафандре", 20, "lock-1");
-  const sends = await Promise.all([S.claimSend("t1"), S.claimSend("t1")]);
-  check(sends.filter(Boolean).length === 1, `двойной коллбэк отдаёт кадр один раз (${sends})`);
+  // ── Инварианты 2 и 3: один кадр и один возврат ─────────────────────────────
+  head("Двойной колбэк и единственный возврат");
+  await S.createTaskRecord("t1", chat, "flash", 1, false, "lock-1");
   const t1 = await S.getTask("t1");
   check(
-    t1?.model === "nbpro" && t1.prompt === "кот в скафандре" && t1.cost === 20,
-    "модель, промпт и цена лежат в задаче"
+    t1?.style === "flash" && t1.cost === 1 && t1.status === "pending",
+    "стиль, цена и статус лежат в задаче, а не берутся из состояния при выдаче"
   );
 
-  await S.createTaskRecord("t2", chat, "gpt2", "закат", 10, "lock-2");
-  const refunds = await Promise.all([S.claimRefund("t2"), S.claimRefund("t2")]);
-  check(refunds.filter(Boolean).length === 1, `возврат искр происходит один раз (${refunds})`);
+  const sends = await Promise.all([S.claimTask("t1", "done"), S.claimTask("t1", "done")]);
+  check(sends.filter(Boolean).length === 1, `двойной колбэк отдаёт кадр один раз (${sends})`);
 
-  const t2 = await S.getTask("t2");
+  // Одно поле статуса вместо двух флагов: состояние «и выдано, и возвращено»
+  // невыразимо в принципе, а не «не должно случаться».
   check(
-    t2?.cost === 10 && t2.refunded === true && t2.lock === "lock-2",
-    "стоимость и токен замка лежат в задаче, а не берутся из константы"
+    (await S.claimTask("t1", "refunded")) === false,
+    "выданную задачу нельзя вернуть: переход только из pending"
   );
+  check((await S.getTask("t1"))!.status === "done", "статус остался done");
 
-  // Платёж зачисляется ровно один раз.
-  const pays = await Promise.all([S.claimPayment("charge-1"), S.claimPayment("charge-1")]);
-  check(pays.filter(Boolean).length === 1, `искры зачисляются один раз на платёж (${pays})`);
-
-  // Аварийный добор видит только просроченные задачи.
-  const stale = await S.pendingOlderThan(Date.now() + 1000);
-  check(stale.length === 2 && stale.includes("t1"), `в очереди добора: ${stale.join(",")}`);
-  await S.forgetPending("t1");
+  await S.createTaskRecord("t2", chat, "film", 1, false, "lock-2");
+  const refunds = await Promise.all([
+    S.claimTask("t2", "refunded"),
+    S.claimTask("t2", "refunded"),
+  ]);
+  check(refunds.filter(Boolean).length === 1, `возврат происходит ровно один раз (${refunds})`);
   check(
-    (await S.pendingOlderThan(Date.now() + 1000)).length === 1,
-    "выданная задача ушла из очереди"
+    (await S.claimTask("t2", "done")) === false,
+    "возвращённую задачу нельзя выдать: гонка коллбэка с таймаутом не даст и кадр, и деньги"
   );
 
-  // Экран: id читается один раз и сразу забывается — иначе после переезда вниз
-  // бот будет править сообщение, которого пользователь уже не видит.
-  await S.setHubId(chat, 4242);
-  check((await S.getHubId(chat)) === 4242, "id экрана запомнился");
-  check((await S.takeHubId(chat)) === 4242, "takeHubId вернул id");
-  check((await S.getHubId(chat)) === null, "takeHubId забыл id");
-  check((await S.takeHubId(chat)) === null, "второй takeHubId ничего не вернул");
+  // Выдача не удалась — откат в pending, чтобы добор попробовал ещё раз.
+  await S.createTaskRecord("t3", chat, "golden", 1, false, "lock-3");
+  await S.claimTask("t3", "done");
+  await S.unclaimTask("t3", "done");
+  check((await S.getTask("t3"))!.status === "pending", "неудачная отправка вернула задачу в очередь");
+  check((await S.claimTask("t3", "done")) === true, "и её снова можно выдать");
 
-  // Стадия «идёт работа» выводится из замка, а не из отдельного флага.
-  check((await S.isGenerating(chat)) === false, "без замка генерация не идёт");
-  const genToken = (await S.acquireGenLock(chat))!;
-  check((await S.isGenerating(chat)) === true, "с замком генерация идёт");
-  await S.releaseGenLock(chat, genToken);
-
-  // Ссылки на селфи ведут во временное хранилище kie и обязаны умереть раньше
-  // самих файлов, иначе кадр уедет по мёртвым URL. Счётчик слотов уходит вместе
-  // со списком — иначе слоты останутся заняты, а прислать новое селфи нельзя.
-  const fresh = 777;
-  await S.reservePhotoSlot(fresh);
-  await S.addPhotoUrl(fresh, "https://kie.test/ref.jpg");
-  const photosTtl = await fake.ttl(k.photos(fresh));
-  const slotsTtl = await fake.ttl(k.photoSlots(fresh));
-  check(photosTtl > 0 && photosTtl <= PHOTO_TTL_SEC, `у списка селфи есть срок (${photosTtl} с)`);
-  check(slotsTtl > 0 && slotsTtl <= photosTtl, "счётчик слотов умирает не позже списка");
-  check(PHOTO_TTL_SEC < 24 * 60 * 60, "срок короче обещанных kie суток хранения");
-
-  // «Заменить фото»: селфи сбрасываются, баланс и выбранная модель остаются.
-  await S.credit(chat, 60);
-  await S.clearPhotos(chat);
+  // ── Инвариант 4: платёж зачисляется один раз ───────────────────────────────
+  head("Платёж");
+  const payload = "pack:p10:777:abc123";
+  const pays = await Promise.all([S.claimPayment(payload), S.claimPayment(payload)]);
+  check(pays.filter(Boolean).length === 1, `обработки зачисляются один раз на платёж (${pays})`);
   check(
-    (await S.getPhotos(chat)).length === 0 &&
-      (await S.getBalance(chat)) === 60 &&
-      (await S.getModel(chat)) === "nb2",
-    "сброс фото сохранил баланс и выбранную модель"
+    (await S.claimPayment("pack:p10:777:другой")) === true,
+    "второй счёт того же пакета зачисляется отдельно: nonce у каждого свой"
   );
 
-  // ── Коллбэк kie ────────────────────────────────────────────────────────────
-  // Форматов у kie два, и разбор обязан понимать оба: не разобрал taskId —
-  // кадр не выдан и искры не возвращены, задача просто виснет до крона.
-  const K = require("../src/kie") as typeof import("../src/kie");
+  // ── Инвариант 5: бесплатная одна на человека ───────────────────────────────
+  head("Бесплатная обработка");
+  const free = 900;
+  await S.ensureUser(free);
+  check((await S.freeSpent(free)) === false, "новый человек бесплатную ещё не тратил");
+  const claims = await Promise.all([S.claimFree(free), S.claimFree(free)]);
+  check(claims.filter(Boolean).length === 1, `бесплатная выдаётся один раз на человека (${claims})`);
+  check((await S.freeSpent(free)) === true, "и это видно с любого экрана");
 
-  const RESULT = '{"resultUrls":["https://tempfile.test/a.jpg"]}';
-  const jobs = {
-    code: 200,
-    data: { taskId: "abc123", state: "success", resultJson: RESULT },
-  };
-  const webhook = {
-    taskId: "abc123",
-    code: 200,
-    data: { task_id: "abc123", callbackType: "task_completed", resultJson: RESULT },
-  };
+  // Обработка не пошла — право возвращается: тратится результат, а не попытка.
+  await S.releaseFree(free);
+  check((await S.claimFree(free)) === true, "после технического сбоя право на бесплатную вернулось");
 
-  for (const [name, body] of [["jobs API", jobs], ["webhook", webhook]] as const) {
-    const info = K.parseTaskData((body as any).data);
-    check(K.taskIdOf(body) === "abc123", `${name}: taskId вынут`);
-    check(info.state === "success", `${name}: состояние прочитано`);
-    check(info.urls[0] === "https://tempfile.test/a.jpg", `${name}: ссылка на кадр найдена`);
-  }
-
+  // Потолок суток: атомарный INCR, а не пара GET+SET. Между двумя командами
+  // помещается второй процесс, и потолок в 100 превращается в 130.
+  head("Суточный потолок бесплатных");
+  const CAP = 3;
+  const takes = await Promise.all([
+    S.takeDailyFree(DAY, CAP),
+    S.takeDailyFree(DAY, CAP),
+    S.takeDailyFree(DAY, CAP),
+    S.takeDailyFree(DAY, CAP),
+    S.takeDailyFree(DAY, CAP),
+  ]);
   check(
-    K.parseTaskData({ callbackType: "task_failed", fail_msg: "модель отказалась" }).state === "fail",
-    "провал во втором формате тоже читается как провал"
+    takes.filter(Boolean).length === CAP,
+    `пять одновременных заходов при потолке ${CAP}: прошли ${takes.filter(Boolean).length}`
   );
-  check(K.taskIdOf({ code: 200 }) === "", "чужое тело не превращается в задачу");
+  check((await S.dailyFreeUsed(DAY)) === CAP, "счётчик не перевалил за потолок");
+  await S.returnDailyFree(DAY);
+  check((await S.dailyFreeUsed(DAY)) === CAP - 1, "несостоявшаяся выдача вернула место");
+  check(FREE_DAILY_CAP > 0, `боевой потолок задан (${FREE_DAILY_CAP})`);
 
-  // ── Очередь на чат ───────────────────────────────────────────────
-  // Апдейты одного человека приезжают в разные процессы одновременно:
-  // альбом из четырёх селфи — это четыре запуска функции. Замок живёт
-  // в KV именно поэтому — внутрипроцессная очередь тут не работает вовсе.
+  // ── Согласие ───────────────────────────────────────────────────────────────
+  head("Согласие");
+  check((await S.hasConsent(chat, "v1")) === false, "без записи согласия нет");
+  await S.recordConsent(chat, "v1");
+  check((await S.hasConsent(chat, "v1")) === true, "согласие зафиксировано");
+  check(
+    (await S.hasConsent(chat, "v2")) === false,
+    "сменилась версия документов — согласие спрашивается заново"
+  );
+  const consent = await S.getConsent(chat);
+  check(
+    consent !== null && consent.version === "v1" && consent.acceptedAt > 0,
+    "записаны и версия, и время: без них согласие юридически не существует"
+  );
+  const twice = await Promise.all([S.markConsented(chat), S.markConsented(chat)]);
+  check(twice.filter(Boolean).length === 1, `в воронке согласие считается один раз (${twice})`);
+
+  // ── Подписка ───────────────────────────────────────────────────────────────
+  head("Кэш подписки");
+  check((await S.cachedSub(chat)) === null, "пустой кэш значит «не знаем», а не «не подписан»");
+  await S.cacheSub(chat, true);
+  check((await S.cachedSub(chat)) === true, "положительный ответ закэширован");
+  const subTtl = await fake.ttl(k.sub(chat));
+  check(
+    subTtl > 0 && subTtl <= SUB_CACHE_SEC,
+    `у кэша подписки есть срок (${subTtl} с при потолке ${SUB_CACHE_SEC})`
+  );
+  await S.cacheSub(chat, false);
+  check((await S.cachedSub(chat)) === false, "отрицательный ответ тоже кэшируется");
+  await S.forgetSub(chat);
+  check((await S.cachedSub(chat)) === null, "«Я подписался» сбрасывает кэш: ответ нужен свежий");
+
+  // ── Метка источника ────────────────────────────────────────────────────────
+  head("Метка источника");
+  const guest = 1200;
+  await S.ensureUser(guest);
+  check((await S.rememberSource(guest, "th01")) === true, "первая метка записалась");
+  check(
+    (await S.rememberSource(guest, "rl_flash")) === false,
+    "второй /start по другой ссылке метку не перезаписал"
+  );
+  check((await S.getSource(guest)) === "th01", "источник первого касания остался прежним");
+  check((await S.allSources()).includes("th01"), "метка попала в список встреченных");
+
+  // ── Фото ───────────────────────────────────────────────────────────────────
+  head("Фото");
+  await S.setPhoto(chat, "file-1", "https://kie.test/a.jpg", "album-7");
+  const photoTtl = await fake.ttl(k.photo(chat));
+  check(
+    photoTtl > 0 && photoTtl <= PHOTO_TTL_SEC,
+    `у ссылки на фото есть срок (${photoTtl} с)`
+  );
+  check(
+    PHOTO_TTL_SEC < 24 * 60 * 60,
+    "срок короче обещанных kie суток хранения: мёртвая ссылка не должна дожить до нажатия"
+  );
+  const photo = await S.getPhoto(chat);
+  check(
+    photo?.fileId === "file-1" && photo.mgid === "album-7",
+    "file_id и альбом лежат рядом со ссылкой: протухшую можно перезалить молча"
+  );
+  await S.refreshPhotoUrl(chat, "https://kie.test/b.jpg");
+  const fresh = await S.getPhoto(chat);
+  check(
+    fresh?.kieUrl === "https://kie.test/b.jpg" && fresh.fileId === "file-1",
+    "перезаливка обновила ссылку, не тронув file_id"
+  );
+
+  await S.credit(chat, 5);
+  await S.clearPhoto(chat);
+  check(
+    (await S.hasPhoto(chat)) === false && (await S.getBalance(chat)) === 5,
+    "«Новое селфи» сбросило фото и сохранило баланс: он привязан к человеку"
+  );
+
+  // ── Экран ──────────────────────────────────────────────────────────────────
+  head("Экран");
+  await S.setScreen(chat, 4242, "text");
+  check((await S.getScreen(chat))?.messageId === 4242, "id экрана запомнился");
+  check((await S.getScreen(chat))?.kind === "text", "и его тип — без него неизвестно, чем править");
+  await S.setScreen(chat, 4243, "media");
+  check((await S.getScreen(chat))?.kind === "media", "медийный экран отличается от текстового");
+
+  // Переезд экрана вниз — одно действие, а не два. Двое одновременно читающих
+  // один и тот же id удаляют одно сообщение дважды и присылают два новых.
+  const takes2 = await Promise.all([S.takeScreen(chat), S.takeScreen(chat)]);
+  check(
+    takes2.filter((r) => r !== null).length === 1,
+    `id экрана достался ровно одному (GETDEL, а не GET плюс DEL): ${JSON.stringify(takes2)}`
+  );
+  check((await S.getScreen(chat)) === null, "и после переезда экрана в состоянии нет");
+
+  // ── Очередь на чат ─────────────────────────────────────────────────────────
+  head("Очередь на чат");
   const line = await Promise.all([S.acquireChatLock(chat), S.acquireChatLock(chat)]);
   const mine = line.find(Boolean)!;
   check(line.filter(Boolean).length === 1, `в чат пущен один (${line})`);
-
   await S.releaseChatLock(chat, "c-чужой-токен");
   check((await S.acquireChatLock(chat)) === null, "чужой токен очередь не двинул");
   await S.releaseChatLock(chat, mine);
@@ -206,42 +293,73 @@ async function main() {
   check(next !== null, "свой токен очередь отпустил");
   await S.releaseChatLock(chat, next!);
 
-  // Замок генерации и замок очереди — разные ключи: кадр рисуется минуту,
+  // Замок обработки и замок очереди — разные ключи: кадр рисуется минуту,
   // а очередь держится секунды, и один ключ на двоих запер бы человека надолго.
   const busy = (await S.acquireGenLock(chat))!;
   const during = await S.acquireChatLock(chat);
-  check(during !== null, "очередь берётся и во время генерации");
+  check(during !== null, "очередь берётся и во время обработки");
   await S.releaseChatLock(chat, during!);
   await S.releaseGenLock(chat, busy);
 
-  // Переезд экрана вниз — одно действие, а не два. Двое одновременно
-  // читающих один и тот же id удаляют одно и то же сообщение дважды
-  // и присылают два новых экрана.
-  await S.setHubId(chat, 909);
-  const takes = await Promise.all([S.takeHubId(chat), S.takeHubId(chat)]);
-  check(
-    takes.filter((id) => id !== null).length === 1,
-    `id экрана достался ровно одному (${takes})`
-  );
-
-  // Возраст старейшей задачи — единственный признак того, что добор жив:
-  // при мёртвом он растёт часами, а очередь набивается списанными искрами.
-  check((await S.pendingSize()) === 1, "в очереди осталась одна задача");
+  // ── Очередь добора ─────────────────────────────────────────────────────────
+  head("Очередь добора");
+  const stale = await S.pendingOlderThan(Date.now() + 1000);
+  check(stale.includes("t2"), `в очереди добора висят задачи: ${stale.join(",")}`);
+  await S.forgetPending("t1");
+  await S.forgetPending("t2");
+  check((await S.pendingSize()) === 1, "выданные и возвращённые задачи ушли из очереди");
   const oldest = await S.oldestPendingAt();
   check(oldest > 0 && oldest <= Date.now(), `возраст старейшей читается (${oldest})`);
-  await S.forgetPending("t2");
+  await S.forgetPending("t3");
   check((await S.oldestPendingAt()) === 0, "пустая очередь не даёт возраста");
 
-  // ── Сроки ─────────────────────────────────────────────────────────
-  // Сроки связаны друг с другом, и разъехаться они могут молча: правка одного
-  // числа в config ничего не сломает ни в типах, ни на экранах — только в деньгах.
+  // ── Удаление ───────────────────────────────────────────────────────────────
+  head("/delete");
+  const doomed = 1500;
+  await S.ensureUser(doomed);
+  await S.touchUser(doomed, "Слава", "slavafan");
+  await S.credit(doomed, 7);
+  await S.recordConsent(doomed, "v1");
+  await S.setPhoto(doomed, "f", "https://kie.test/c.jpg");
+  await S.claimFree(doomed);
+  check((await S.findByUsername("slavafan")) === doomed, "человек ищется по юзернейму");
+
+  await S.purgeUser(doomed);
+  check((await S.userExists(doomed)) === false, "профиль удалён");
+  check((await S.getBalance(doomed)) === 0, "баланс сгорел");
+  check((await S.getConsent(doomed)) === null, "запись согласия удалена: онбординг заново");
+  check((await S.hasPhoto(doomed)) === false, "фото удалено");
+  check((await S.findByUsername("slavafan")) === null, "индекс юзернеймов почищен");
+  check(
+    (await S.recentUsers(10)).includes(doomed) === false,
+    "и человек ушёл из индекса людей"
+  );
+  check(
+    (await S.freeSpent(doomed)) === false,
+    "право на бесплатную ушло вместе с профилем: наказывать передумавшего нечем"
+  );
+
+  // ── Сроки ──────────────────────────────────────────────────────────────────
+  /**
+   * Сроки связаны друг с другом, и разъехаться они могут молча: правка одного
+   * числа в config ничего не сломает ни в типах, ни на экранах — только в деньгах.
+   */
+  head("Связь сроков");
   check(
     TASK_TTL_SEC >= 2 * 24 * 60 * 60,
     `запись задачи переживает два прихода суточного крона (${TASK_TTL_SEC} с)`
   );
   check(
     GEN_LOCK_TTL_SEC > TIMEOUT_SEC,
-    "замок генерации живёт дольше таймаута: возврат успевает снять его сам"
+    "замок обработки живёт дольше таймаута: возврат успевает снять его сам"
+  );
+  check(
+    SWEEP_AFTER_SEC * 1000 > WEBHOOK_TIMEOUT_MS,
+    "аварийный добор начинается позже, чем умирает вебхук: живые задачи не дёргаем"
+  );
+  check(
+    TIMEOUT_SEC > SWEEP_AFTER_SEC,
+    "возврат по таймауту наступает позже добора: сначала спрашиваем, потом возвращаем"
   );
   check(
     CHAT_LOCK_TTL_SEC * 1000 >= WEBHOOK_TIMEOUT_MS,
@@ -251,9 +369,16 @@ async function main() {
     CHAT_LOCK_WAIT_MS < WEBHOOK_TIMEOUT_MS,
     "ожидание очереди короче срока вебхука: ждать дольше собственной смерти незачем"
   );
+  check(
+    KIE_TIMEOUT_MS < WEBHOOK_TIMEOUT_MS,
+    "потолок ожидания kie умещается внутри срока вебхука"
+  );
 
   console.log(failed === 0 ? "\nВсё сошлось." : `\nПровалено проверок: ${failed}`);
   process.exit(failed === 0 ? 0 : 1);
 }
 
-main();
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

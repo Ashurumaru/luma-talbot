@@ -1,30 +1,41 @@
 import { REPORT_TZ } from "./config";
 import ru from "../locales/ru.json";
+import en from "../locales/en.json";
 
 /**
  * Строки живут в locales/, в коде — только ключи.
- * Локаль одна: мультиязычность — фича, а фичи заморожены до первой оплаты.
- * Всё, что нужно второй локали, уже на месте: добавляется файл и строка в BUNDLES.
+ *
+ * Локалей две, и обе боевые: английская не «когда-нибудь потом». Отсюда главное
+ * отличие от донора — локаль не глобальная, а часть состояния человека. Поэтому
+ * переводчик не функция, а объект, привязанный к локали: `const T = tr(locale)`.
+ * Экран остаётся чистой функцией от состояния, просто локаль — тоже состояние.
+ *
+ * Плюрализация, числа, проценты и даты идут через Intl, а не через самодельный
+ * `if (n === 1)`: в русском три формы, в английском две, а вызов один и тот же.
  */
-export const LOCALE = "ru";
 
-const BUNDLES: Record<string, unknown> = { ru };
+export type Locale = "ru" | "en";
+
+export const LOCALES: Locale[] = ["ru", "en"];
+
+const BUNDLES: Record<Locale, unknown> = { ru, en };
 
 /**
  * Ключи, которых не нашлось. Молча фолбэчиться нельзя, поэтому промах видно
  * трижды: в тексте (⟨key⟩), в логе и в `npm run screens`, который на непустом
- * множестве падает.
+ * множестве падает. Локаль в записи есть: строка может быть в `ru` и не быть
+ * в `en`, и это ровно тот случай, который надо ловить.
  */
 export const missingKeys = new Set<string>();
 
-function miss(key: string): string {
-  missingKeys.add(key);
-  console.error(`i18n: нет строки ${LOCALE}.${key}`);
+function miss(locale: Locale, key: string): string {
+  missingKeys.add(`${locale}.${key}`);
+  console.error(`i18n: нет строки ${locale}.${key}`);
   return `⟨${key}⟩`;
 }
 
-function lookup(key: string): unknown {
-  let node: unknown = BUNDLES[LOCALE];
+function lookup(locale: Locale, key: string): unknown {
+  let node: unknown = BUNDLES[locale];
   for (const part of key.split(".")) {
     if (node === null || typeof node !== "object") return undefined;
     node = (node as Record<string, unknown>)[part];
@@ -34,96 +45,103 @@ function lookup(key: string): unknown {
 
 export type Params = Record<string, string | number>;
 
-/** Строка по ключу с подстановкой {name}. */
-export function t(key: string, params?: Params): string {
-  const value = lookup(key);
-  if (typeof value !== "string") return miss(key);
-  if (!params) return value;
-  return value.replace(/\{(\w+)\}/g, (whole, name: string) =>
-    name in params ? String(params[name]) : whole
-  );
-}
-
-const pluralRules = new Intl.PluralRules(LOCALE);
-const numberFormat = new Intl.NumberFormat(LOCALE);
-
-/**
- * «1 кадр» / «2 кадра» / «5 кадров».
- * Форму выбирает Intl по правилам локали, а не самодельный if (n === 1):
- * в следующей локали правила другие, а вызов остаётся тот же.
- */
-export function plural(key: string, count: number): string {
-  const forms = lookup(key);
-  if (forms === null || typeof forms !== "object") return miss(key);
-  const table = forms as Record<string, unknown>;
-  const word = table[pluralRules.select(count)] ?? table.other;
-  if (typeof word !== "string") return miss(`${key}.${pluralRules.select(count)}`);
-  return `${num(count)} ${word}`;
-}
-
-/** Числа форматируются по локали, а не конкатенацией. */
-export function num(value: number): string {
-  return numberFormat.format(value);
-}
-
-/** Разделитель дробной части тоже локальный: «32,0%», а не «32.0%». */
-const percentFormat = new Intl.NumberFormat(LOCALE, {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-/**
- * Доля в процентах. Живёт здесь, а не рядом со статистикой, ровно по одной
- * причине: экраны админки считают проценты, а тянуть ради этого модуль,
- * который лезет в KV, им нельзя — экран обязан рисоваться без сети.
- *
- * Ноль в знаменателе даёт прочерк, а не «NaN%» и не «0%»: нечего делить —
- * значит, нечего и утверждать.
- */
-export function pct(a: number, b: number): string {
-  if (b <= 0) return "—";
-  return `${percentFormat.format((a / b) * 100)}%`;
-}
-
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
-/** Всё, что пришло от пользователя, проходит через это перед parse_mode: "HTML". */
+/**
+ * Всё, что пришло от пользователя, проходит через это перед `parse_mode: "HTML"`.
+ * От локали не зависит и потому живёт снаружи переводчика.
+ */
 export function esc(text: string): string {
   return text.replace(/[&<>]/g, (ch) => HTML_ESCAPES[ch]);
 }
 
+export interface Tr {
+  locale: Locale;
+  /** Строка по ключу с подстановкой {name}. */
+  t(key: string, params?: Params): string;
+  /** «1 обработка» / «3 обработки» / «5 обработок». Форму выбирает Intl. */
+  plural(key: string, count: number): string;
+  /** Числа форматируются по локали, а не конкатенацией. */
+  num(value: number): string;
+  /** Доля в процентах. Ноль в знаменателе даёт прочерк, а не «NaN%». */
+  pct(a: number, b: number): string;
+  /** «24.08, 15:15». Только для админки: человеку время нигде не показывают. */
+  when(at: number): string;
+  /** «24.08» */
+  day(at: number): string;
+  /** «+50» / «−50». Минус типографский: дефис в столбце чисел не читается. */
+  signed(value: number): string;
+}
+
 /**
- * Дата и время в поясе отчётов. Нужны только админке: человеку время операции
- * не показывают нигде, а владельцу без него лог не разобрать.
- *
- * Пояс задан явно: Vercel считает в UTC, и «сегодня» на дашборде разъехалось бы
- * с «сегодня» в голове владельца ровно на три часа.
+ * Переводчик собирается один раз на локаль: `Intl.*` дорого создавать на каждый
+ * вызов, а локалей всего две.
  */
-const DATE_TIME = new Intl.DateTimeFormat(LOCALE, {
-  timeZone: REPORT_TZ,
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const CACHE = new Map<Locale, Tr>();
 
-const DATE = new Intl.DateTimeFormat(LOCALE, {
-  timeZone: REPORT_TZ,
-  day: "2-digit",
-  month: "2-digit",
-});
+export function tr(locale: Locale): Tr {
+  const cached = CACHE.get(locale);
+  if (cached) return cached;
 
-/** «24.08, 15:15» */
-export function when(at: number): string {
-  return at > 0 ? DATE_TIME.format(at) : "—";
-}
+  const plurals = new Intl.PluralRules(locale);
+  const numbers = new Intl.NumberFormat(locale);
+  const percents = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  /**
+   * Пояс задан явно: Vercel считает в UTC, и «сегодня» на дашборде разъехалось
+   * бы с «сегодня» в голове владельца ровно на три часа.
+   */
+  const dateTime = new Intl.DateTimeFormat(locale, {
+    timeZone: REPORT_TZ,
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const date = new Intl.DateTimeFormat(locale, {
+    timeZone: REPORT_TZ,
+    day: "2-digit",
+    month: "2-digit",
+  });
 
-/** «24.08» */
-export function day(at: number): string {
-  return at > 0 ? DATE.format(at) : "—";
-}
+  const api: Tr = {
+    locale,
 
-/** «+50» / «−50». Минус типографский: дефис в столбце чисел не читается. */
-export function signed(value: number): string {
-  return value < 0 ? `−${num(Math.abs(value))}` : `+${num(value)}`;
+    t(key, params) {
+      const value = lookup(locale, key);
+      if (typeof value !== "string") return miss(locale, key);
+      if (!params) return value;
+      return value.replace(/\{(\w+)\}/g, (whole, name: string) =>
+        name in params ? String(params[name]) : whole
+      );
+    },
+
+    plural(key, count) {
+      const forms = lookup(locale, key);
+      if (forms === null || typeof forms !== "object") return miss(locale, key);
+      const table = forms as Record<string, unknown>;
+      const form = plurals.select(count);
+      const word = table[form] ?? table.other;
+      if (typeof word !== "string") return miss(locale, `${key}.${form}`);
+      return `${numbers.format(count)} ${word}`;
+    },
+
+    num: (value) => numbers.format(value),
+
+    pct(a, b) {
+      if (b <= 0) return api.t("common.none");
+      return `${percents.format((a / b) * 100)}%`;
+    },
+
+    when: (at) => (at > 0 ? dateTime.format(at) : "—"),
+    day: (at) => (at > 0 ? date.format(at) : "—"),
+
+    signed: (value) =>
+      value < 0 ? `−${numbers.format(Math.abs(value))}` : `+${numbers.format(value)}`,
+  };
+
+  CACHE.set(locale, api);
+  return api;
 }

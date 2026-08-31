@@ -1,23 +1,35 @@
 import { Context, GrammyError } from "grammy";
-import type { InputMediaPhoto } from "grammy/types";
 import * as log from "./log";
 import type { Screen } from "./screens";
+import type { ScreenKind } from "./store";
 import { bot } from "./telegram";
-import { getHubId, setHubId, takeHubId } from "./store";
+import { getScreen, setScreen, takeScreen } from "./store";
 
 /**
- * Весь интерфейс бота — одно сообщение, которое редактируется.
- * Чат не растёт, человек смотрит в одну точку.
+ * Навигация. Весь интерфейс бота — одно сообщение, которое редактируется:
+ * чат не растёт, человек смотрит в одну точку.
  *
  * Новое сообщение отправляется только там, где нужен отдельный объект в ленте:
- * готовый кадр, счёт Telegram, картинка-пример при старте. После каждого такого
- * объекта экран переезжает вниз (`move`) — иначе он остаётся выше и его не видно.
+ * готовый кадр, счёт Telegram, сетка примеров при первом старте, уведомление
+ * о начислении. После каждого такого объекта экран переезжает вниз (`move`) —
+ * иначе он остаётся выше и его не видно.
+ *
+ * Здесь же проходит граница медийного подпотока. Превратить текстовое
+ * сообщение в медийное и обратно Telegram не даёт ни одним методом, поэтому
+ * смена типа — это гашение старого экрана и отправка нового. Тип текущего
+ * экрана лежит в состоянии рядом с его message_id: без него бот не знает,
+ * каким методом править.
  */
 
 const SEND_OPTIONS = {
   parse_mode: "HTML",
   link_preview_options: { is_disabled: true },
 } as const;
+
+/** Медийный экран несёт картинку. Текстовый — нет. Третьего не бывает. */
+export function kindOf(screen: Screen): ScreenKind {
+  return screen.photo ? "media" : "text";
+}
 
 /** «message is not modified» — штатная ситуация: экран уже в нужном состоянии. */
 export function isNotModified(e: unknown): boolean {
@@ -34,18 +46,75 @@ function isGone(e: unknown): boolean {
   );
 }
 
+/**
+ * Telegram отказался забрать картинку по ссылке. Примеры лежат на чужом
+ * хостинге и однажды переедут; терять из-за этого весь экран нельзя, поэтому
+ * медийный экран в таком случае уходит текстом.
+ */
+function isBadMedia(e: unknown): boolean {
+  return (
+    e instanceof GrammyError &&
+    /failed to get HTTP URL content|wrong file identifier|WEBPAGE_|IMAGE_PROCESS_FAILED|wrong remote file|PHOTO_INVALID/i.test(
+      e.description
+    )
+  );
+}
+
+// ── Отправка ─────────────────────────────────────────────────────────────────
+
 async function send(chatId: number, screen: Screen): Promise<void> {
+  if (screen.photo) {
+    try {
+      const msg = await bot.api.sendPhoto(chatId, screen.photo, {
+        caption: screen.text,
+        parse_mode: "HTML",
+        reply_markup: screen.reply_markup,
+        disable_notification: true,
+      });
+      await setScreen(chatId, msg.message_id, "media");
+      return;
+    } catch (e) {
+      // Картинка недоступна — экран всё равно обязан появиться.
+      if (!isBadMedia(e)) throw e;
+      log.warn("hub.mediaGone", { chatId });
+    }
+  }
+
   const msg = await bot.api.sendMessage(chatId, screen.text, {
     ...SEND_OPTIONS,
     reply_markup: screen.reply_markup,
     // Экран — элемент интерфейса, а не новость. Звенеть должны кадр и оплата.
     disable_notification: true,
   });
-  await setHubId(chatId, msg.message_id);
+  await setScreen(chatId, msg.message_id, "text");
 }
 
+/**
+ * Правка на месте. Возвращает false, если сообщения больше нет — тогда экран
+ * присылается заново.
+ *
+ * Типы обязаны совпасть: вызывающий проверяет это до захода сюда.
+ */
 async function edit(chatId: number, messageId: number, screen: Screen): Promise<boolean> {
   try {
+    if (screen.photo) {
+      await bot.api.editMessageMedia(chatId, messageId, {
+        type: "photo",
+        media: screen.photo,
+        caption: screen.text,
+        parse_mode: "HTML",
+      });
+      // Клавиатура правится отдельно: `editMessageMedia` принимает разметку,
+      // но при неизменной картинке Telegram отвечает «not modified» на всё
+      // сразу, и кнопки остаются от прошлого экрана.
+      await bot.api
+        .editMessageReplyMarkup(chatId, messageId, { reply_markup: screen.reply_markup })
+        .catch((e) => {
+          if (!isNotModified(e)) throw e;
+        });
+      return true;
+    }
+
     await bot.api.editMessageText(chatId, messageId, screen.text, {
       ...SEND_OPTIONS,
       reply_markup: screen.reply_markup,
@@ -54,17 +123,43 @@ async function edit(chatId: number, messageId: number, screen: Screen): Promise<
   } catch (e) {
     if (isNotModified(e)) return true;
     if (isGone(e)) return false;
+    if (isBadMedia(e)) {
+      log.warn("hub.mediaGone", { chatId });
+      return false;
+    }
     throw e;
   }
 }
 
+/** Погасить экран: снять клавиатуру и удалить сообщение. */
+async function extinguish(chatId: number, messageId: number): Promise<void> {
+  // Клавиатура снимается до удаления: если удалить не выйдет, наверху
+  // останется безобидный текст, а не вторая рабочая копия экрана.
+  await bot.api.editMessageReplyMarkup(chatId, messageId).catch(() => {});
+  await bot.api.deleteMessage(chatId, messageId).catch(() => {});
+}
+
+// ── Рисование ────────────────────────────────────────────────────────────────
+
 /**
- * Перерисовать экран на месте. Если сообщения больше нет — отправить новое.
- * Вызывается из мест, где ctx недоступен: коллбэк kie, аварийный крон.
+ * Перерисовать экран на месте. Если сообщения больше нет или сменился тип —
+ * отправить новое. Вызывается из мест, где ctx недоступен: коллбэк kie,
+ * аварийный крон.
  */
 export async function draw(chatId: number, screen: Screen): Promise<void> {
-  const id = await getHubId(chatId);
-  if (id !== null && (await edit(chatId, id, screen))) return;
+  const current = await getScreen(chatId);
+
+  if (current !== null && current.kind === kindOf(screen)) {
+    if (await edit(chatId, current.messageId, screen)) return;
+    await send(chatId, screen);
+    return;
+  }
+
+  // Тип сменился: текстовое сообщение медийным не станет. Гасим и шлём новое.
+  if (current !== null) {
+    await takeScreen(chatId);
+    await extinguish(chatId, current.messageId);
+  }
   await send(chatId, screen);
 }
 
@@ -72,85 +167,37 @@ export async function draw(chatId: number, screen: Screen): Promise<void> {
  * Перерисовать то самое сообщение, на котором стоит нажатая кнопка, и запомнить
  * его как текущий экран.
  *
- * «Усыновление» решает проблему устаревшего меню без отдельной ветки: если человек
- * нажал кнопку на старой копии экрана далеко вверху чата, эта копия и становится
- * экраном. Расхождения не будет — экран собирается целиком из состояния.
+ * «Усыновление» решает проблему устаревшего меню без отдельной ветки: если
+ * человек нажал кнопку на старой копии экрана далеко вверху чата, эта копия
+ * и становится экраном. Расхождения не будет — экран собирается целиком
+ * из состояния.
  */
 export async function drawHere(ctx: Context, screen: Screen): Promise<void> {
   const chatId = ctx.chat?.id;
-  const messageId = ctx.callbackQuery?.message?.message_id;
+  const message = ctx.callbackQuery?.message;
   if (chatId === undefined) return;
-  if (messageId === undefined) return draw(chatId, screen);
+  if (message === undefined) return draw(chatId, screen);
 
-  await setHubId(chatId, messageId);
-  if (await edit(chatId, messageId, screen)) return;
+  const hereKind: ScreenKind = "photo" in message ? "media" : "text";
+
+  // Тип не совпал — правкой этого не решить: гасим и шлём новое.
+  if (hereKind !== kindOf(screen)) {
+    await takeScreen(chatId);
+    await extinguish(chatId, message.message_id);
+    return send(chatId, screen);
+  }
+
+  await setScreen(chatId, message.message_id, hereKind);
+  if (await edit(chatId, message.message_id, screen)) return;
   await send(chatId, screen);
 }
 
 /**
- * Перенести экран вниз: под ним появилось что-то новое — кадр, чек, селфи
- * пользователя. Клавиатура снимается до удаления: если удалить не выйдет,
- * наверху останется безобидный текст, а не вторая рабочая копия экрана.
+ * Перенести экран вниз: под ним появилось что-то новое — кадр, чек, сообщение
+ * самого человека.
  */
 export async function move(chatId: number, screen: Screen): Promise<void> {
-  const old = await takeHubId(chatId);
-  if (old !== null) {
-    await bot.api.editMessageReplyMarkup(chatId, old).catch(() => {});
-    await bot.api.deleteMessage(chatId, old).catch(() => {});
-  }
+  const old = await takeScreen(chatId);
+  if (old !== null) await extinguish(chatId, old.messageId);
   await send(chatId, screen);
-}
-
-/**
- * Пачка картинок отдельным объектом в ленте.
- *
- * Экраном это быть не может в принципе: текстовое сообщение нельзя превратить
- * в медийное, а весь интерфейс бота — текстовый. Поэтому селфи приезжают
- * альбомом, как приезжает готовый кадр, а экран после этого переезжает вниз.
- *
- * Ссылки ведут в хранилище kie, а оно временное. Протухшую ссылку Telegram
- * не заберёт и ответит отказом — это не поломка, а нормальный конец жизни
- * файла, и звонить владельцу тут не о чем. Возвращаем false, экран скажет
- * человеку прислать селфи заново.
- */
-export type AlbumResult = "ok" | "gone" | "failed";
-
-/** Отказ Telegram забрать картинку по ссылке. Файла больше нет — значит, нет. */
-function isGoneMedia(e: unknown): boolean {
-  return (
-    e instanceof GrammyError &&
-    /failed to get HTTP URL content|wrong file identifier|WEBPAGE_|IMAGE_PROCESS_FAILED|wrong remote file/i.test(
-      e.description
-    )
-  );
-}
-
-export async function album(
-  chatId: number,
-  urls: string[],
-  caption: string
-): Promise<AlbumResult> {
-  if (urls.length === 0) return "gone";
-
-  // Подпись — только у первой картинки: Telegram показывает её под всей пачкой,
-  // а на каждой отдельно это был бы повтор одного и того же текста.
-  const media: InputMediaPhoto[] = urls.map((url, i) => ({
-    type: "photo",
-    media: url,
-    ...(i === 0 ? { caption, parse_mode: "HTML" as const } : {}),
-  }));
-
-  try {
-    await bot.api.sendMediaGroup(chatId, media);
-    return "ok";
-  } catch (e) {
-    // Протухшая ссылка — не поломка, а нормальный конец жизни временного файла,
-    // и звонить о ней владельцу не о чем. Всё остальное — настоящая ошибка.
-    if (isGoneMedia(e)) {
-      log.warn("album.gone", { chatId, count: urls.length });
-      return "gone";
-    }
-    log.error("album.failed", e, { chatId, count: urls.length });
-    return "failed";
-  }
 }

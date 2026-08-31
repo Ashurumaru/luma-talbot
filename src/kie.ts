@@ -3,14 +3,26 @@ import {
   KIE_BASE_URL,
   KIE_TIMEOUT_MS,
   KIE_UPLOAD_BASE_URL,
-  MODELS,
-  MODEL_ASPECT_RATIO,
-  MODEL_OUTPUT_FORMAT,
+  KIE_UPLOAD_PATH,
   MODEL_RESOLUTION,
-  ModelId,
+  MODEL_SLUG,
 } from "./config";
 import { bump, measure } from "./kv";
 import * as log from "./log";
+
+/**
+ * Весь обмен с kie.ai. Ровно один файл на весь проект — и это не вкусовщина.
+ *
+ * Контракт провайдера не подтверждён документацией: слаг модели сверен по
+ * каталогу, а форма запроса восстановлена по работающему коду. Расхождение
+ * ломает не деньги, а модель: `createTask` падает, обработка возвращается сама,
+ * человек видит «не получилось запустить». Пока всё, что знает о форме запроса,
+ * лежит здесь, чинится это правкой одного файла.
+ *
+ * Ссылки на селфи в логи не попадают никогда: они открываются вообще без
+ * авторизации, и попав в лог Vercel, становятся публичными. Пишутся длина
+ * и факт.
+ */
 
 function headers(): Record<string, string> {
   if (!KIE_API_KEY) throw new Error("KIE_API_KEY is unset");
@@ -25,8 +37,8 @@ function headers(): Record<string, string> {
  *
  * `throttle` — только 429. Лимит kie (20 запросов на 10 секунд) отбивает запрос
  * ДО очереди, поэтому повтор не создаст второй задачи. А вот 500 значит «не
- * знаю»: задача могла быть создана, ответ — потерян, и повтор списал бы деньги
- * дважды. Дешевле вернуть искры человеку, чем заплатить kie за два кадра.
+ * знаю»: задача могла быть создана, ответ — потерян, и повтор заплатил бы за
+ * два кадра. Дешевле вернуть обработку человеку.
  *
  * `always` — запрос идемпотентный: чтение статуса или заливка файла под тем же
  * именем. Повторять безопасно.
@@ -50,8 +62,8 @@ const BACKOFF_MS = 600;
 
 /**
  * Запрос с потолком ожидания. Без него зависшее соединение держит функцию до
- * платформенного лимита, а с ним человек получает внятный отказ и свои искры
- * обратно за двадцать секунд.
+ * платформенного лимита, а с ним человек получает внятный отказ и свою
+ * обработку обратно за двадцать секунд.
  */
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
   const abort = new AbortController();
@@ -61,7 +73,9 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
   } catch (e) {
     // Причина обрыва в логе должна называться своим именем: «оборвалось само»
     // и «мы не дождались» чинятся по-разному.
-    if (abort.signal.aborted) throw new Error(`kie ${url}: нет ответа за ${KIE_TIMEOUT_MS} мс`);
+    if (abort.signal.aborted) {
+      throw new Error(`kie ${url}: нет ответа за ${KIE_TIMEOUT_MS} мс`);
+    }
     throw e;
   } finally {
     clearTimeout(timer);
@@ -116,21 +130,23 @@ async function kieFetch(
 
 /**
  * Заливка селфи в хранилище kie.
- * Прямые ссылки Telegram использовать нельзя — в них лежит токен бота.
+ *
+ * Прямые ссылки Telegram использовать нельзя: в их пути лежит токен бота.
+ * Хост заливки не тот же, что у задач генерации, — это отдельный сервис,
+ * и оба адреса вынесены в окружение.
+ *
+ * Возвращённая ссылка живёт около суток и не логируется: она открывается
+ * без авторизации.
  */
-export async function uploadImage(
-  bytes: Buffer,
-  fileName: string,
-  uploadPath = "oneselfie/refs"
-): Promise<string> {
+export async function uploadImage(bytes: Buffer, fileName: string): Promise<string> {
   const body = await kieFetch(
-    "/api/file-base64-upload",
+    KIE_UPLOAD_PATH,
     {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
         base64Data: bytes.toString("base64"),
-        uploadPath,
+        uploadPath: "luma/selfies",
         fileName,
       }),
     },
@@ -138,84 +154,43 @@ export async function uploadImage(
     // Имя файла уникальное, повтор просто перезапишет тот же объект.
     "always"
   );
-  const url = body?.data?.downloadUrl;
-  if (!url) throw new Error("kie upload: нет downloadUrl");
+  const url = body?.data?.downloadUrl ?? body?.data?.url ?? body?.url;
+  if (!url) throw new Error("kie upload: нет ссылки на файл");
+  log.info("kie.uploaded", { bytes: bytes.length });
   return String(url);
 }
 
 /**
- * Схема `input` у каждого вендора своя, общей не существует — поле с
- * референсами называется по-разному, а разрешение задаётся то `resolution`,
- * то `quality`. Отправишь чужое поле — 422 либо, что хуже, кадр молча не по
- * тем селфи.
+ * Ставит задачу в очередь. Синхронно ждать картинку внутри вебхука невозможно:
+ * функция живёт тридцать секунд, генерация занимает от пятнадцати до сорока.
  *
- * Без референсов поле с картинками не отправляется вовсе: пустой массив
- * некоторые модели принимают за «работай по картинке» и отдают мусор.
- */
-function buildInput(model: ModelId, prompt: string, imageUrls: string[]): Record<string, unknown> {
-  const photos = imageUrls.length > 0;
-
-  switch (MODELS[model].family) {
-    case "nano":
-      return {
-        prompt,
-        ...(photos ? { image_input: imageUrls } : {}),
-        aspect_ratio: MODEL_ASPECT_RATIO,
-        resolution: MODEL_RESOLUTION,
-        output_format: MODEL_OUTPUT_FORMAT,
-      };
-
-    // `quality` вместо `resolution`, `jpeg` вместо `jpg`, потолок — 2K.
-    case "seedream":
-      return {
-        prompt,
-        ...(photos ? { image_urls: imageUrls } : {}),
-        aspect_ratio: MODEL_ASPECT_RATIO,
-        quality: MODEL_RESOLUTION === "1K" ? "basic" : "high",
-        output_format: MODEL_OUTPUT_FORMAT === "jpg" ? "jpeg" : MODEL_OUTPUT_FORMAT,
-      };
-
-    // Формат выхода не выбирается вовсе. `aspect_ratio` обязателен вместе с
-    // `resolution`: на «auto» модель отдаёт только 1K.
-    case "gpt":
-      return {
-        prompt,
-        ...(photos ? { input_urls: imageUrls } : {}),
-        aspect_ratio: MODEL_ASPECT_RATIO,
-        resolution: MODEL_RESOLUTION,
-      };
-  }
-}
-
-/**
- * Ставит задачу в очередь. Синхронно ждать картинку внутри вебхука невозможно.
- *
- * Слаг зависит от режима: у seedream и gpt-image кадр по описанию и кадр по
- * фото — это две разные модели, и слаг обязан ехать вместе с наличием
- * референсов. У nano-banana слаг один на оба режима.
+ * Модель одна на весь продукт, разрешение одно. Ни то, ни другое на экраны
+ * не выносится: человек выбирает эстетику.
  */
 export async function createTask(
-  model: ModelId,
   prompt: string,
-  imageUrls: string[],
+  imageUrl: string,
   callBackUrl: string
 ): Promise<string> {
-  const info = MODELS[model];
   const body = await kieFetch(
     "/api/v1/jobs/createTask",
     {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
-        model: imageUrls.length > 0 ? info.kiePhoto : info.kieText,
+        model: MODEL_SLUG,
         callBackUrl,
-        input: buildInput(model, prompt, imageUrls),
+        input: {
+          prompt,
+          image_urls: [imageUrl],
+          resolution: MODEL_RESOLUTION,
+        },
       }),
     },
     KIE_BASE_URL,
     "throttle"
   );
-  const taskId = body?.data?.taskId;
+  const taskId = body?.data?.taskId ?? body?.data?.task_id;
   if (!taskId) throw new Error("kie createTask: нет taskId");
   return String(taskId);
 }
@@ -257,7 +232,7 @@ export function parseTaskData(data: any): TaskInfo {
   const failMsg = data?.failMsg ?? data?.fail_msg;
   return {
     state: stateOf(data),
-    urls: extractUrls(data?.resultJson ?? data?.result_json),
+    urls: extractUrls(data),
     failMsg: failMsg ? String(failMsg) : undefined,
   };
 }
@@ -273,12 +248,22 @@ export function taskIdOf(body: any): string {
   return id ? String(id) : "";
 }
 
-function extractUrls(resultJson: unknown): string[] {
-  if (!resultJson) return [];
-  let parsed: any = resultJson;
-  if (typeof resultJson === "string") {
+/**
+ * Ссылки на результат. Архитектура описывает их полем `resultUrls`, jobs API
+ * заворачивает то же самое в строку `resultJson`. Разбираем оба: подтверждённой
+ * документации у контракта нет, а стоимость ошибки — зависшая задача
+ * со списанной обработкой.
+ */
+function extractUrls(data: any): string[] {
+  const direct = data?.resultUrls ?? data?.result_urls;
+  if (Array.isArray(direct)) return direct.map(String).filter(Boolean);
+
+  const wrapped = data?.resultJson ?? data?.result_json;
+  if (!wrapped) return [];
+  let parsed: any = wrapped;
+  if (typeof wrapped === "string") {
     try {
-      parsed = JSON.parse(resultJson);
+      parsed = JSON.parse(wrapped);
     } catch {
       return [];
     }

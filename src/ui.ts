@@ -4,54 +4,52 @@ import {
   CURRENCY_EMOJI,
   GRANT_REASONS,
   GrantReason,
-  MODELS,
-  MODEL_ORDER,
-  MIN_PRICE,
-  ModelId,
   PACKS,
-  PAY_METHODS,
-  PAY_METHOD_ORDER,
-  PRIMARY_MODEL,
-  PROMPTS_CHANNEL_URL,
   Pack,
-  PayMethod,
-  RECOMMENDED_METHOD,
+  SINGLE_PRICE,
   SUPPORT_URL,
   TAKE_REASON,
-  bonusOf,
-  isModelId,
-  priceOf,
-  sparksOf,
+  discountOf,
+  perFrame,
 } from "./config";
-import { num, plural, t } from "./i18n";
+import type { Tr } from "./i18n";
+import { PRESETS, STYLE_ORDER, StyleId, isStyleId } from "./presets";
+
+/**
+ * Валюта в строках, схема `callback_data` и клавиатуры.
+ *
+ * Всё, что тут собирается, собирается из таблиц `config.ts` и `presets.ts`.
+ * Руками список стилей или пакетов не дублируется нигде: разъехаться им
+ * тогда просто негде.
+ */
 
 // ── Валюта и числа ───────────────────────────────────────────────────────────
 
-/** «12 ✨» — значок по умолчанию. */
-export function sparks(n: number): string {
-  return `${num(n)} ${CURRENCY_EMOJI}`;
+/** «39 ⭐» — цена всегда в звёздах. */
+export function stars(T: Tr, n: number): string {
+  return `${T.num(n)} ${CURRENCY_EMOJI}`;
 }
 
-/** «12 искр ✨» — только там, где человек встречает валюту впервые. */
-export function sparksNamed(n: number): string {
-  return `${plural("unit.spark", n)} ${CURRENCY_EMOJI}`;
+/** «3 обработки» — баланс всегда в обработках. Человек думает кадрами. */
+export function frames(T: Tr, n: number): string {
+  return T.plural("unit.frame", n);
 }
 
-/** Сколько кадров этой моделью выйдет из такого количества искр. */
-export function framesFor(sparksAmount: number, model: ModelId): number {
-  return Math.floor(sparksAmount / MODELS[model].price);
+export function tasks(T: Tr, n: number): string {
+  return T.plural("unit.task", n);
 }
 
-export function frames(n: number): string {
-  return plural("unit.frame", n);
+/**
+ * «29.9 ⭐ за кадр» — дробная цена пакета. Округляется до десятых: сотые доли
+ * звезды человеку ничего не говорят, а «28.76» на кнопке ломает ряд.
+ */
+export function perFrameStars(T: Tr, pack: Pack): string {
+  return `${T.num(Math.round(perFrame(pack) * 10) / 10)} ${CURRENCY_EMOJI}`;
 }
 
-export function selfies(n: number): string {
-  return plural("unit.selfie", n);
-}
-
-export function tasks(n: number): string {
-  return plural("unit.task", n);
+/** «−23%». Ноль скидки не показывается вовсе: «−0%» читается как насмешка. */
+export function discount(T: Tr, pack: Pack): string {
+  return `−${T.num(Math.round(discountOf(pack) * 100))}%`;
 }
 
 /**
@@ -60,75 +58,57 @@ export function tasks(n: number): string {
  *
  * Единица выбирается по величине, а не пишется в вызове: время кадра меряется
  * секундами, возраст зависшей очереди — часами, и один и тот же экран обязан
- * прочитаться в обоих случаях. Ноль — прочерк, а не «0 секунд»: нечего мерить,
- * значит нечего и утверждать.
+ * прочитаться в обоих случаях.
  */
-export function dur(ms: number): string {
-  if (ms <= 0) return t("common.none");
-  if (ms < 60_000) return plural("unit.second", Math.max(1, Math.round(ms / 1000)));
-  if (ms < 60 * 60_000) return plural("unit.minute", Math.round(ms / 60_000));
-  return plural("unit.hour", Math.round(ms / (60 * 60_000)));
+export function dur(T: Tr, ms: number): string {
+  if (ms <= 0) return T.t("common.none");
+  if (ms < 60_000) return T.plural("unit.second", Math.max(1, Math.round(ms / 1000)));
+  if (ms < 60 * 60_000) return T.plural("unit.minute", Math.round(ms / 60_000));
+  return T.plural("unit.hour", Math.round(ms / (60 * 60_000)));
 }
 
-export function modelName(id: ModelId): string {
-  return t(`model.${id}.name`);
-}
-
-/** «300 ₽», «200 ⭐», «4 USDT» — единица берётся из рельса, а не пишется руками. */
-export function money(amount: number, method: PayMethod): string {
-  return `${num(amount)} ${PAY_METHODS[method].unit}`;
+export function styleName(T: Tr, id: StyleId): string {
+  return T.t(`style.${id}.name`);
 }
 
 // ── Сквозные строки ──────────────────────────────────────────────────────────
 /**
  * Ключевой факт повторяется на каждом экране воронки: человек не должен помнить,
- * что он выбрал и сколько это стоит.
+ * сколько у него осталось и что первая бесплатно.
  */
-
-/** «Кадр — от 10 ✨». Порог входа там, где модель ещё не выбрана. */
-export function rateLine(): string {
-  return t("common.rate", { price: sparks(MIN_PRICE) });
-}
-
-export function balanceOf(balance: number): string {
-  return t("common.balance", { balance: sparks(balance) });
-}
 
 /**
- * «Кадр 20 ✨ · Баланс: 0 ✨» — там, где имя модели уже стоит в заголовке экрана.
- * Повторять его строкой ниже значит тратить строку на то, что человек только что
- * прочитал.
+ * Одна строка про деньги на все экраны воронки. Три состояния, и все три —
+ * ответ на один и тот же вопрос «сколько это мне стоит прямо сейчас»:
+ * бесплатная на месте, обработки есть, обработок нет.
+ *
+ * Оффер дублируется до самой траты, а не только на входе: человек приходит
+ * из ролика и до экрана оплаты может не дойти вовсе.
  */
-export function priceLine(model: ModelId, balance: number): string {
-  return t("common.price", {
-    price: sparks(MODELS[model].price),
-    balance: sparks(balance),
-  });
-}
-
-/** «Nano Banana 2 · кадр 12 ✨ · Баланс: 300 ✨» — модель, цена и баланс одной строкой. */
-export function contextLine(model: ModelId, balance: number): string {
-  return t("common.context", {
-    model: modelName(model),
-    price: sparks(MODELS[model].price),
-    balance: sparks(balance),
-  });
+export function factLine(T: Tr, balance: number, freeLeft: boolean): string {
+  if (freeLeft) return T.t("common.free");
+  if (balance > 0) return T.t("common.left", { frames: frames(T, balance) });
+  return T.t("common.empty", { price: stars(T, SINGLE_PRICE) });
 }
 
 // ── callback_data ────────────────────────────────────────────────────────────
 /**
- * Схема «домен:действие:параметр», латиница, самый длинный — `nav:model:nbpro`
- * (16 байт при лимите 64). Модель в `gen:*` не кладём: она уже в состоянии.
+ * Схема «домен:действие:параметр», латиница и цифры. Кириллица заняла бы два
+ * байта на символ, а лимит — 64. Самый длинный адрес продукта —
+ * `nav:topup:editorial` (19 байт).
  *
- * Общего `nav:back` нет: цель «Назад» у каждого экрана своя, и кнопка несёт
- * адрес места назначения. Единственное, чего из адреса не видно, — откуда
- * человек пришёл в пополнение, поэтому источник едет прямо в `nav:topup:*`.
+ * Общего `nav:back` нет: «Назад» несёт адрес места назначения.
+ *
+ * Единственное исключение из правила «в callback только то, чего нет
+ * в сессии» — источник пополнения: из адреса экрана он не виден, а вернуть
+ * человека надо туда, откуда он ушёл платить. Второе исключение живёт
+ * в админке, там про деньги.
  */
 
 /** Экраны, с которых можно уйти в пополнение и куда «Назад» обязано вернуть. */
-export type Origin = "home" | "models" | ModelId;
+export type Origin = "home" | "styles" | StyleId;
 
-const ORIGINS: string[] = ["home", "models", ...MODEL_ORDER];
+const ORIGINS: string[] = ["home", "styles", ...STYLE_ORDER];
 
 export function isOrigin(v: unknown): v is Origin {
   return typeof v === "string" && ORIGINS.includes(v);
@@ -137,56 +117,76 @@ export function isOrigin(v: unknown): v is Origin {
 const ids = (list: readonly string[]) => `(${list.join("|")})`;
 
 export const CB = {
+  lang: (locale: string) => `onb:lang:${locale}`,
+  subcheck: "onb:subcheck",
+  accept: "onb:accept",
+
   home: "nav:home",
-  models: "nav:models",
-  model: (id: ModelId) => `nav:model:${id}`,
+  styles: "nav:styles",
+  style: (id: StyleId) => `nav:style:${id}`,
   topup: (from: Origin) => `nav:topup:${from}`,
   help: "nav:help",
-  earn: "nav:earn",
-  genPhoto: "gen:photo",
-  genText: "gen:text",
-  genReset: "gen:reset",
-  /** Показать присланные селфи альбомом. Модель в адрес не кладём: она в состоянии. */
-  genPhotos: "gen:photos",
-  pay: (m: PayMethod) => `pay:${m}`,
-  buy: (m: PayMethod, tier: number) => `buy:${m}:${tier}`,
 
-  MODEL_RE: new RegExp(`^nav:model:${ids(MODEL_ORDER)}$`),
+  run: (id: StyleId) => `gen:run:${id}`,
+  again: "gen:again",
+  newphoto: "gen:newphoto",
+
+  buy: (packId: string) => `buy:${packId}`,
+
+  /** Подтверждение удаления. Кнопкой сюда не попасть — только командой /delete. */
+  deleteGo: "del:go",
+
+  LANG_RE: /^onb:lang:(ru|en)$/,
+  STYLE_RE: new RegExp(`^nav:style:${ids(STYLE_ORDER)}$`),
   TOPUP_RE: new RegExp(`^nav:topup:${ids(ORIGINS)}$`),
-  PAY_RE: new RegExp(`^pay:${ids(PAY_METHOD_ORDER)}$`),
-  BUY_RE: new RegExp(`^buy:${ids(PAY_METHOD_ORDER)}:(\\d+)$`),
+  RUN_RE: new RegExp(`^gen:run:${ids(STYLE_ORDER)}$`),
+  BUY_RE: new RegExp(`^buy:${ids(PACKS.map((p) => p.id))}$`),
 } as const;
 
 /** callback_data экрана, который стоит за источником пополнения. */
 export function originCb(from: Origin): string {
   if (from === "home") return CB.home;
-  if (from === "models") return CB.models;
-  return CB.model(from);
+  if (from === "styles") return CB.styles;
+  return CB.style(from);
 }
 
-/** Хвост callback_data в payload счёта: `stars:3`. */
-export function payloadOf(method: PayMethod, tier: number): string {
-  return `${method}:${tier}`;
+/** Источник пополнения из состояния. Мусор в KV не должен ронять «Назад». */
+export function originOf(raw: string): Origin {
+  if (isOrigin(raw)) return raw;
+  return isStyleId(raw) ? raw : "home";
 }
 
-export function parsePayload(payload: string): { method: PayMethod; tier: number } | null {
-  const m = /^([a-z]+):(\d+)$/.exec(payload);
+/**
+ * Хвост `payload` счёта: `<packId>:<chatId>:<nonce>`. Он же носитель того, что
+ * куплено, и из него же берётся ключ идемпотентности.
+ */
+export function payloadOf(packId: string, chatId: number): string {
+  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `pack:${packId}:${chatId}:${nonce}`;
+}
+
+export interface ParsedPayload {
+  packId: string;
+  chatId: number;
+  nonce: string;
+}
+
+export function parsePayload(payload: string): ParsedPayload | null {
+  const m = /^pack:([a-z0-9]+):(\d+):([a-z0-9]+)$/.exec(payload);
   if (!m) return null;
-  const method = m[1];
-  if (!Object.prototype.hasOwnProperty.call(PAY_METHODS, method)) return null;
-  return { method: method as PayMethod, tier: Number(m[2]) };
+  return { packId: m[1], chatId: Number(m[2]), nonce: m[3] };
 }
 
 // ── Клавиатуры ───────────────────────────────────────────────────────────────
 /**
- * Цвет — сигнал, а не украшение: одно главное действие на экран.
- * На экранах ввода (upload, prompt, describe) цветных нет вовсе — главное
- * действие там не кнопка, а сообщение, которое человек сейчас напишет.
+ * Цвет — сигнал, а не украшение: одно главное действие на экран. Билдер grammY
+ * принимает `.primary()` / `.success()` / `.danger()`, поэтому кнопки собираются
+ * им, а не объектами.
  */
 
 /** «Назад» — всегда последней строкой, отдельным рядом, всегда с одной иконкой. */
-function back(kb: InlineKeyboard, to: string): InlineKeyboard {
-  return kb.row().text(t("button.back"), to);
+function back(kb: InlineKeyboard, T: Tr, to: string): InlineKeyboard {
+  return kb.row().text(T.t("button.back"), to);
 }
 
 /** Внешняя ссылка рисуется только вместе с адресом. Значок ↗ клиент ставит сам. */
@@ -194,140 +194,143 @@ function urlRow(kb: InlineKeyboard, label: string, url: string): InlineKeyboard 
   return url ? kb.row().url(label, url) : kb;
 }
 
-export function homeKeyboard(): InlineKeyboard {
-  const kb = new InlineKeyboard()
-    .text(t("button.create"), CB.models)
-    .primary()
-    .row()
-    .text(t("button.topup"), CB.topup("home"))
-    .success()
-    .row()
-    // Помощь и заработок равнозначны и второстепенны — поэтому парой в одном ряду.
-    .text(t("button.earn"), CB.earn)
-    .text(t("button.help"), CB.help);
-  return urlRow(kb, t("button.channel"), CHANNEL_URL);
+// ── Онбординг ────────────────────────────────────────────────────────────────
+
+/**
+ * Экран языка не содержит текста, который надо понимать: две кнопки, каждая
+ * подписана на своём языке. Порядок можно угадать по `language_code`, но выбор
+ * всё равно за человеком.
+ */
+export function langKeyboard(prefer: string): InlineKeyboard {
+  const first = prefer.toLowerCase().startsWith("ru") ? "ru" : "en";
+  const second = first === "ru" ? "en" : "ru";
+  const label: Record<string, string> = { ru: "Русский", en: "English" };
+  return new InlineKeyboard()
+    .text(label[first], CB.lang(first))
+    .text(label[second], CB.lang(second));
 }
 
 /**
- * Модели по убыванию цены. Те, на которые не хватает искр, не прячутся и не
- * переставляются: цена видна до нажатия, а дорогая наверху — это оффер.
+ * Ворота подписки. Ссылка уводит из бота, поэтому она первой и без цвета,
+ * а зелёная — возврат: главное действие экрана это «я вернулся, проверь».
  */
-export function modelsKeyboard(): InlineKeyboard {
+export function gateKeyboard(T: Tr): InlineKeyboard {
   const kb = new InlineKeyboard();
-  for (const id of MODEL_ORDER) {
-    kb.text(modelButton(id), CB.model(id));
-    if (id === PRIMARY_MODEL) kb.primary();
-    kb.row();
-  }
-  kb.text(t("button.topup"), CB.topup("models")).success();
-  return back(kb, CB.home);
+  if (CHANNEL_URL) kb.url(T.t("button.channel"), CHANNEL_URL).row();
+  return kb.text(T.t("button.subcheck"), CB.subcheck).success();
 }
 
-/** «🍌 Nano Banana Pro · 20 ✨» — собирается из реестра, а не пишется в локали. */
-export function modelButton(id: ModelId): string {
-  return t("button.model", {
-    icon: MODELS[id].icon,
-    name: modelName(id),
-    price: sparks(MODELS[id].price),
+/**
+ * Документы. Кнопка одна: три кнопки-ссылки плюс «Принимаю» съедают экран
+ * и уводят из бота четырьмя разными способами. Ссылки живут строками в тексте.
+ */
+export function termsKeyboard(T: Tr): InlineKeyboard {
+  return new InlineKeyboard().text(T.t("button.accept"), CB.accept).success();
+}
+
+// ── Продукт ──────────────────────────────────────────────────────────────────
+
+/**
+ * Корень. Что тут главное действие, зависит от того, лежит ли фото: с фото
+ * до результата одно нажатие, без фото главное — прислать фото, а кнопка ведёт
+ * смотреть примеры.
+ */
+export function homeKeyboard(T: Tr, hasPhoto: boolean): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  if (hasPhoto) {
+    kb.text(T.t("button.again"), CB.again).primary().row();
+    kb.text(T.t("button.newphoto"), CB.newphoto).row();
+  } else {
+    kb.text(T.t("button.gallery"), CB.styles).primary().row();
+  }
+  kb.text(T.t("button.topup"), CB.topup("home")).success().row();
+  kb.text(T.t("button.help"), CB.help);
+  return kb;
+}
+
+/**
+ * Сетка шести стилей: 2×3 плюс «Назад» — ровно семь кнопок при потолке в восемь.
+ *
+ * Куда ведёт кнопка, решает состояние, а не отдельный экран: есть фото —
+ * нажатие сразу запускает обработку, нет фото — открывает «до/после».
+ * От присланного фото до результата обязано быть одно нажатие.
+ */
+export function stylesKeyboard(T: Tr, hasPhoto: boolean): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  STYLE_ORDER.forEach((id, i) => {
+    if (i > 0 && i % 2 === 0) kb.row();
+    kb.text(styleButton(T, id), hasPhoto ? CB.run(id) : CB.style(id));
+    // Синяя одна и стоит на первом стиле — том, которым продукт продаётся
+    // в роликах. Шесть равнозначных кнопок без единого акцента заставляют
+    // выбирать вслепую, а выбрать надо за секунду.
+    //
+    // В режиме просмотра цвета нет вовсе: там главное действие не кнопка,
+    // а фотография, которую человек сейчас пришлёт.
+    if (i === 0 && hasPhoto) kb.primary();
   });
+  return back(kb, T, CB.home);
 }
 
-export function modelKeyboard(id: ModelId, needTopup: boolean): InlineKeyboard {
-  const kb = new InlineKeyboard();
-  if (MODELS[id].photo) kb.text(t("button.photo"), CB.genPhoto).primary().row();
-  kb.text(t("button.text"), CB.genText);
-  if (!MODELS[id].photo) kb.primary();
-  // Пополнение показывается, только когда искр не хватает: иначе оно отвлекает
-  // от главного действия экрана.
-  if (needTopup) kb.row().text(t("button.topup"), CB.topup(id)).success();
-  urlRow(kb, t("button.prompts"), PROMPTS_CHANNEL_URL);
-  return back(kb, CB.models);
-}
-
-export function uploadKeyboard(id: ModelId): InlineKeyboard {
-  const kb = new InlineKeyboard().text(t("button.text"), CB.genText);
-  return back(kb, CB.model(id));
+/** «✦ Ночная вспышка» — иконка из реестра, название из локали. */
+export function styleButton(T: Tr, id: StyleId): string {
+  return `${PRESETS[id].icon} ${styleName(T, id)}`;
 }
 
 /**
- * «Показать» и «Заменить» — пара равнозначных второстепенных действий, поэтому
- * они в одном ряду. Лейблы короткие нарочно: что именно показать и заменить,
- * сказано заголовком экрана («Принял 2 селфи»), и повторять это на кнопке
- * значит разорвать ряд переносом на узком экране.
+ * Карточка стиля. С фото — синяя кнопка запуска: это и есть то самое одно
+ * нажатие. Без фото главное действие не кнопка, а фотография, поэтому цветных
+ * нет, а «Следующий стиль» существует затем, чтобы экран не свёлся к одному
+ * «Назад» — такой экран тупик.
  */
-export function promptKeyboard(id: ModelId): InlineKeyboard {
-  const kb = new InlineKeyboard()
-    .text(t("button.showPhotos"), CB.genPhotos)
-    .text(t("button.replacePhoto"), CB.genReset);
-  urlRow(kb, t("button.prompts"), PROMPTS_CHANNEL_URL);
-  return back(kb, CB.model(id));
+export function styleKeyboard(T: Tr, id: StyleId, hasPhoto: boolean): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  if (hasPhoto) kb.text(T.t("button.run"), CB.run(id)).primary().row();
+  kb.text(T.t("button.nextStyle"), CB.style(nextStyle(id)));
+  return back(kb, T, CB.styles);
+}
+
+/** Следующий стиль по кругу: галерея не кончается тупиком на шестом. */
+export function nextStyle(id: StyleId): StyleId {
+  const i = STYLE_ORDER.indexOf(id);
+  return STYLE_ORDER[(i + 1) % STYLE_ORDER.length];
 }
 
 /**
- * Зеркальная кнопка «моё фото» тут не из карты: без неё на экране остаются
- * ссылка и «Назад», а при пустом PROMPTS_CHANNEL_URL — одно только «Назад».
- * Экран, единственная кнопка которого «Назад», запрещён.
+ * Пакеты: по одному в ряд, по возрастанию. Скидка стоит прямо на кнопке —
+ * стоимость видна до нажатия, а не после.
  */
-export function describeKeyboard(id: ModelId): InlineKeyboard {
-  const kb = new InlineKeyboard();
-  if (MODELS[id].photo) kb.text(t("button.photo"), CB.genPhoto);
-  urlRow(kb, t("button.prompts"), PROMPTS_CHANNEL_URL);
-  return back(kb, CB.model(id));
-}
-
-/**
- * Зелёная одна, и это первый живой рельс. Мёртвые рельсы остаются на экране
- * серыми и отдают тост «скоро»: спрятать их — значит скрыть, что способ будет.
- */
-export function topupKeyboard(from: Origin): InlineKeyboard {
-  const kb = new InlineKeyboard();
-  for (const m of PAY_METHOD_ORDER) {
-    kb.text(t(`button.pay.${m}`), CB.pay(m));
-    if (m === RECOMMENDED_METHOD) kb.success();
-    kb.row();
-  }
-  return kb.text(t("button.back"), originCb(from));
-}
-
-/** Суммы по возрастанию, по одной в ряд. Скидка видна бейджем на самой кнопке. */
-export function packsKeyboard(method: PayMethod, from: Origin): InlineKeyboard {
+export function packsKeyboard(T: Tr, from: Origin): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const pack of PACKS) {
-    kb.text(packButton(pack, method), CB.buy(method, pack.tier)).success().row();
+    kb.text(packButton(T, pack), CB.buy(pack.id)).success().row();
   }
-  return kb.text(t("button.back"), CB.topup(from));
+  return kb.text(T.t("button.back"), originCb(from));
 }
 
-/** «3000 ₽ · 2400 ✨ · +20%» — бейдж скидки только там, где она есть. */
-export function packButton(pack: Pack, method: PayMethod): string {
-  const bonus = bonusOf(pack, method);
-  const key = bonus > 0 ? "button.pack.bonus" : "button.pack.plain";
-  return t(key, {
-    price: money(priceOf(pack, method), method),
-    sparks: sparks(sparksOf(pack, method)),
-    bonus: num(bonus),
+/** «10 обработок · 299 ⭐ · −23%» — бейдж скидки только там, где она есть. */
+export function packButton(T: Tr, pack: Pack): string {
+  const off = discountOf(pack);
+  return T.t(off > 0 ? "button.pack.off" : "button.pack.plain", {
+    frames: frames(T, pack.frames),
+    price: stars(T, pack.stars),
+    discount: discount(T, pack),
   });
 }
 
 /** Из справки выход только вперёд, в целевое действие: экран с одним «Назад» — тупик. */
-export function helpKeyboard(): InlineKeyboard {
-  const kb = new InlineKeyboard().text(t("button.create"), CB.models).primary();
+export function helpKeyboard(T: Tr): InlineKeyboard {
+  const kb = new InlineKeyboard().text(T.t("button.gallery"), CB.styles).primary();
   // Живой человек — последней строкой перед «Назад», как любая внешняя ссылка.
   // Пустой SUPPORT_URL — кнопки нет вовсе: обещать канал связи, которого
   // не существует, хуже, чем промолчать.
-  urlRow(kb, t("button.support"), SUPPORT_URL);
-  return back(kb, CB.home);
+  urlRow(kb, T.t("button.support"), SUPPORT_URL);
+  return back(kb, T, CB.home);
 }
 
-export function earnKeyboard(): InlineKeyboard {
-  const kb = new InlineKeyboard().text(t("button.create"), CB.models).primary();
-  return back(kb, CB.home);
-}
-
-/** Источник пополнения из состояния. Мусор в KV не должен ронять «Назад». */
-export function originOf(raw: string): Origin {
-  if (isOrigin(raw)) return raw;
-  return isModelId(raw) ? raw : "home";
+/** Единственная красная кнопка в продукте. Необратимое подтверждается всегда. */
+export function deleteKeyboard(T: Tr): InlineKeyboard {
+  const kb = new InlineKeyboard().text(T.t("button.deleteGo"), CB.deleteGo).danger();
+  return back(kb, T, CB.home);
 }
 
 // ── callback_data админки ────────────────────────────────────────────────────
@@ -336,26 +339,26 @@ export function originOf(raw: string): Origin {
  * пользовательских одним взглядом, а не разбором каждого имени.
  *
  * Кого именно правим, едет прямо в адресе кнопки, а не берётся из состояния.
- * Это единственное исключение из правила «в callback только то, чего нет в
- * сессии», и оно про деньги: админ мог открыть карточку в другом чате или
- * нажать кнопку на экране, который уже уехал вверх, — сумма обязана уйти тому,
- * чьё имя он видел на этом экране.
+ * Это второе и последнее исключение из правила «в callback только то, чего нет
+ * в сессии», и оно про деньги: админ мог нажать кнопку на экране, который уже
+ * уехал вверх по чату, — сумма обязана уйти тому, чьё имя он там видел.
  *
- * Самый длинный адрес — `adm:g:1234567890:bonus:10000`, 29 байт при лимите 64.
+ * Самый длинный адрес — `adm:g:1234567890:bonus:500`, 27 байт при лимите 64.
  */
 const REASONS = `(${[...GRANT_REASONS, TAKE_REASON].join("|")})`;
 
 export const ACB = {
   home: "adm:home",
+  health: "adm:health",
   fails: "adm:fails",
   users: "adm:users",
   find: "adm:find",
-  /** Очередь, скорость и отказы прямо сейчас. */
-  health: "adm:health",
+  /** Воронка в разрезе меток источника. Без неё продвижение идёт вслепую. */
+  srcs: "adm:srcs",
   /** Карточка человека. */
   card: (id: number) => `adm:u:${id}`,
-  /** Селфи человека альбомом: разбор жалобы «кадр не похож» начинается с них. */
-  photos: (id: number) => `adm:p:${id}`,
+  /** Селфи человека. Разбор жалобы «это не я» начинается с исходника. */
+  photo: (id: number) => `adm:p:${id}`,
   /** За что начисляем. */
   reason: (id: number) => `adm:r:${id}`,
   /** Сколько. */
@@ -367,7 +370,7 @@ export const ACB = {
     `adm:g:${id}:${reason}:${amount}`,
 
   CARD_RE: /^adm:u:(\d+)$/,
-  PHOTOS_RE: /^adm:p:(\d+)$/,
+  PHOTO_RE: /^adm:p:(\d+)$/,
   REASON_RE: /^adm:r:(\d+)$/,
   AMOUNT_RE: new RegExp(`^adm:s:(\\d+):${REASONS}$`),
   CUSTOM_RE: new RegExp(`^adm:c:(\\d+):${REASONS}$`),
@@ -375,6 +378,6 @@ export const ACB = {
 } as const;
 
 /** «@slavafan» или «id 483920112» — человек без юзернейма тоже должен быть назван. */
-export function personName(username: string, chatId: number): string {
-  return username ? `@${username}` : t("admin.idOnly", { id: String(chatId) });
+export function personName(T: Tr, username: string, chatId: number): string {
+  return username ? `@${username}` : T.t("admin.idOnly", { id: String(chatId) });
 }

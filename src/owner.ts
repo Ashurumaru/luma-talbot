@@ -23,7 +23,7 @@ export function isOwner(chatId: number | string): boolean {
 /**
  * Кто видит админку. Владелец — всегда; остальные перечисляются в ADMIN_IDS.
  * Список закрытый и живёт в окружении: раздавать доступ к чужим балансам
- * кнопкой внутри бота нельзя.
+ * и чужим селфи кнопкой внутри бота нельзя.
  */
 export function isAdmin(chatId: number | string | undefined): boolean {
   if (chatId === undefined) return false;

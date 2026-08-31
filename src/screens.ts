@@ -1,58 +1,58 @@
 import { InlineKeyboard } from "grammy";
 import {
-  CHEAPEST_MODEL,
-  MAX_PHOTOS,
-  MODELS,
-  MODEL_ORDER,
+  EXAMPLE_GRID_URL,
+  MAX_DISCOUNT,
   PACKS,
-  PRIMARY_MODEL,
-  PayMethod,
+  SINGLE_PRICE,
   SUPPORT_URL,
-  ModelId,
-  bonusOf,
-  priceOf,
-  sparksOf,
+  TERMS_CONSENT_URL,
+  TERMS_OFFER_URL,
+  TERMS_PRIVACY_URL,
+  exampleUrl,
 } from "./config";
-import { esc, num, t } from "./i18n";
+import { Tr, esc, tr } from "./i18n";
+import type { Locale } from "./i18n";
+import { PRESETS, STYLE_ORDER, StyleId } from "./presets";
 import {
   Origin,
-  balanceOf,
-  contextLine,
-  describeKeyboard,
-  earnKeyboard,
+  deleteKeyboard,
+  factLine,
   frames,
-  framesFor,
+  gateKeyboard,
   helpKeyboard,
   homeKeyboard,
-  modelKeyboard,
-  modelName,
-  modelsKeyboard,
-  money,
+  langKeyboard,
   packsKeyboard,
-  priceLine,
-  promptKeyboard,
-  rateLine,
-  selfies,
-  sparks,
-  topupKeyboard,
-  uploadKeyboard,
+  perFrameStars,
+  stars,
+  styleKeyboard,
+  styleName,
+  stylesKeyboard,
+  termsKeyboard,
 } from "./ui";
 
 /**
- * Экраны интерфейса. Каждый — чистая функция от состояния к `{ text, reply_markup }`.
- * Ничего не «дописывается сверху»: экран всегда собирается целиком, поэтому его
- * можно нарисовать в любой момент из одного лишь состояния.
+ * Экраны покупателя. Каждый — чистая функция от состояния к
+ * `{ text, reply_markup, photo? }`. Ничего не «дописывается сверху»: экран
+ * всегда собирается целиком, поэтому его можно нарисовать в любой момент
+ * из одного лишь состояния.
+ *
+ * `photo` делает экран медийным. Смешивать типы внутри одного сообщения
+ * нельзя: текст медийного экрана живёт в `caption`, а лимит там 1024, а не 4096.
+ * Границу между режимами держит `hub.ts`.
  */
 export interface Screen {
   text: string;
   reply_markup?: InlineKeyboard;
+  /** Ссылка на картинку. Есть — экран медийный, нет — текстовый. */
+  photo?: string;
 }
 
 /** Пустая строка — единственный инструмент вертикального ритма. */
 export function compose(...blocks: (string | string[] | undefined | false)[]): string {
   return blocks
     .filter((b): b is string | string[] => Boolean(b))
-    .map((b) => (Array.isArray(b) ? b.join("\n") : b))
+    .map((b) => (Array.isArray(b) ? b.filter(Boolean).join("\n") : b))
     .join("\n\n");
 }
 
@@ -61,220 +61,202 @@ export interface Notice {
   notice?: string;
 }
 
-/**
- * Потолок бонуса. Считается из реестра пакетов, а не пишется в локали: обещание
- * «до +20%» обязано меняться вместе с таблицей, иначе экран врёт молча.
- */
-const MAX_BONUS_FIAT = Math.max(...PACKS.map((p) => p.bonusFiat));
-const MAX_BONUS_STARS = Math.max(...PACKS.map((p) => p.bonusStars));
-
-// ── home ─────────────────────────────────────────────────────────────────────
-
-export interface HomeState extends Notice {
-  balance: number;
-  /** Имя из Telegram. Персонализация только в приветствии — больше нигде. */
-  name?: string;
+/** Локаль — тоже состояние: экран без неё нельзя собрать. */
+export interface Base extends Notice {
+  locale: Locale;
 }
 
-export function home(s: HomeState): Screen {
+/** Сколько денег у человека прямо сейчас. Повторяется на каждом экране воронки. */
+export interface Money {
+  balance: number;
+  /** Бесплатная ещё не потрачена. Оффер дублируется до самой траты. */
+  freeLeft: boolean;
+}
+
+/** Потолок скидки считается из лестницы, а не пишется в локали. */
+const BEST_DISCOUNT = Math.round(
+  Math.max(...PACKS.map((p) => 1 - p.stars / p.frames / (PACKS[0].stars / PACKS[0].frames))) * 100
+);
+
+// ── Онбординг ────────────────────────────────────────────────────────────────
+
+/**
+ * Первые ворота. Единственный экран, текст которого не надо понимать: он
+ * двуязычный целиком, а кнопки подписаны каждая на своём языке. Строки в обеих
+ * локалях одинаковы намеренно.
+ */
+export function lang(s: Base & { prefer?: string }): Screen {
+  const T = tr(s.locale);
   return {
-    text: compose(
-      s.notice,
-      [t("home.hello", { name: esc(s.name ?? "") }), t("home.lead")],
-      // Оффер начинается здесь, а не на экране оплаты: воронка стартует со входа,
-      // и акция обязана дожить до неё, а не ждать, пока человек сам дойдёт.
-      //
-      // Блоков «Сделать кадр» и «Искры — валюта бота» тут больше нет: их заголовки
-      // слово в слово повторяли кнопки, стоящие на два сантиметра ниже.
-      [
-        t("home.offer", {
-          price: sparks(MODELS[CHEAPEST_MODEL].price),
-          bonus: num(MAX_BONUS_FIAT),
-        }),
-        // Баланс появляется, только когда он есть: «0 ✨» на входе выглядит как долг.
-        ...(s.balance > 0 ? [balanceOf(s.balance)] : []),
-        t("home.calm"),
-      ],
-      t("common.bridge")
-    ),
-    reply_markup: homeKeyboard(),
+    text: compose(s.notice, [T.t("lang.title"), T.t("lang.body")], T.t("lang.bridge")),
+    reply_markup: langKeyboard(s.prefer ?? ""),
   };
 }
 
-// ── models ───────────────────────────────────────────────────────────────────
-
-export interface ModelsState extends Notice {
-  balance: number;
+/**
+ * Вторые ворота. Самые дорогие во всей воронке: они единственные уводят
+ * человека из бота, причём до того, как он увидел хоть один результат. Поэтому
+ * тут прямо сказано, зачем это нужно, и обещан результат сразу после.
+ */
+export function gate(s: Base): Screen {
+  const T = tr(s.locale);
+  return {
+    text: compose(
+      s.notice,
+      [T.t("gate.title"), T.t("gate.body")],
+      T.t("gate.calm"),
+      T.t("common.bridge")
+    ),
+    reply_markup: gateKeyboard(T),
+  };
 }
 
 /**
- * Модель выбирают не по названию, а по одной фразе «чем она берёт»: цена у всех
- * разная, и человек сравнивает не характеристики, а «за что я плачу больше».
- *
- * Четыре модели — четыре строки одним блоком. Цену строка не повторяет: она уже
- * стоит на кнопке, а до нажатия видна и там.
+ * Третьи ворота. Ссылки идут строками внутри сообщения, а не кнопками: четыре
+ * кнопки-ссылки уводят из бота четырьмя способами и разрывают экран.
  */
-export function models(s: ModelsState): Screen {
-  const items = MODEL_ORDER.map((id) =>
-    t("models.item", {
-      icon: MODELS[id].icon,
-      name: modelName(id),
-      pick: t(`model.${id}.pick`),
+export function terms(s: Base): Screen {
+  const T = tr(s.locale);
+  return {
+    text: compose(
+      s.notice,
+      [T.t("terms.title"), T.t("terms.body")],
+      [
+        T.t("terms.offer", { url: TERMS_OFFER_URL }),
+        T.t("terms.privacy", { url: TERMS_PRIVACY_URL }),
+        T.t("terms.consent", { url: TERMS_CONSENT_URL }),
+      ],
+      T.t("terms.age"),
+      T.t("common.bridge")
+    ),
+    reply_markup: termsKeyboard(T),
+  };
+}
+
+// ── home ─────────────────────────────────────────────────────────────────────
+
+export interface HomeState extends Base, Money {
+  /** Имя из Telegram. Персонализация только в приветствии — больше нигде. */
+  name?: string;
+  /** Фото уже лежит: до результата остаётся одно нажатие. */
+  hasPhoto: boolean;
+}
+
+export function home(s: HomeState): Screen {
+  const T = tr(s.locale);
+  return {
+    text: compose(
+      s.notice,
+      [
+        s.name ? T.t("home.hello", { name: esc(s.name) }) : T.t("home.title"),
+        T.t("home.lead"),
+      ],
+      // С фото человек уже в шаге от результата, без фото шаг — это фотография.
+      T.t(s.hasPhoto ? "home.ready" : "home.ask"),
+      [factLine(T, s.balance, s.freeLeft), T.t("home.calm")],
+      T.t("common.bridge")
+    ),
+    reply_markup: homeKeyboard(T, s.hasPhoto),
+  };
+}
+
+// ── styles ───────────────────────────────────────────────────────────────────
+
+export interface StylesState extends Base, Money {
+  hasPhoto: boolean;
+}
+
+/**
+ * Сетка шести эстетик. Медийный экран: продукт продаётся картинкой, и держать
+ * его текстом — терять оффер. Пустой `EXAMPLE_GRID_URL` роняет его до текста,
+ * но не роняет бота: примеры это контент, а не код.
+ *
+ * Текст живёт в `caption`, лимит 1024 — поэтому строка про стиль одна, короткая
+ * и с запасом на длинную локаль.
+ */
+export function styles(s: StylesState): Screen {
+  const T = tr(s.locale);
+  const items = STYLE_ORDER.map((id) =>
+    T.t("styles.item", {
+      icon: PRESETS[id].icon,
+      name: styleName(T, id),
+      pick: T.t(`style.${id}.pick`),
     })
   );
 
   return {
     text: compose(
       s.notice,
-      [t("models.title"), t("models.lead")],
+      [T.t("styles.title"), T.t("styles.lead")],
       items,
-      // Абстрактная валюта переводится в кадры. По одной модели, а не по двум:
-      // вторая половина строки объясняла ровно то же самое второй раз.
-      s.balance > 0
-        ? t("models.balance", {
-            balance: sparks(s.balance),
-            cheap: frames(framesFor(s.balance, PRIMARY_MODEL)),
-            cheapName: modelName(PRIMARY_MODEL),
-          })
-        : rateLine(),
-      t("common.bridge")
+      factLine(T, s.balance, s.freeLeft),
+      T.t(s.hasPhoto ? "styles.bridge.pick" : "styles.bridge.browse")
     ),
-    reply_markup: modelsKeyboard(),
+    reply_markup: stylesKeyboard(T, s.hasPhoto),
+    ...(EXAMPLE_GRID_URL ? { photo: EXAMPLE_GRID_URL } : {}),
   };
 }
 
-// ── model:<id> ───────────────────────────────────────────────────────────────
+// ── style:<id> ───────────────────────────────────────────────────────────────
 
-export interface ModelState extends Notice {
-  model: ModelId;
-  balance: number;
+export interface StyleState extends Base, Money {
+  style: StyleId;
+  hasPhoto: boolean;
 }
 
 /**
- * Один шаблон на четыре модели. Строка `weak` — честное ограничение: четыре
- * одинаково прекрасные модели не объясняют разницу в цене, а ограничение объясняет.
- * Она стоит вплотную к `about`, а не отдельным блоком: это одна мысль о модели,
- * а не две.
+ * Карточка одной эстетики: «до/после» и одна мысль о том, что именно меняется.
  *
- * Строк «пришли селфи» и «опиши словами» тут нет: они дублировали две кнопки,
- * стоящие прямо под текстом, и слово в слово.
+ * Возражение снимается там, где возникает: человек смотрит на чужое лицо
+ * и думает про своё, поэтому обещание «тот же человек, другой свет» стоит
+ * прямо здесь, а не в справке — до справки он не дойдёт.
  */
-export function model(s: ModelState): Screen {
-  const info = MODELS[s.model];
-  const needTopup = s.balance < info.price;
+export function style(s: StyleState): Screen {
+  const T = tr(s.locale);
+  const url = exampleUrl(s.style);
 
   return {
     text: compose(
       s.notice,
       [
-        t("models.plain", { icon: info.icon, name: modelName(s.model) }),
-        t(`model.${s.model}.about`),
-        t(`model.${s.model}.weak`),
+        T.t("style.head", { icon: PRESETS[s.style].icon, name: styleName(T, s.style) }),
+        T.t(`style.${s.style}.about`),
       ],
-      priceLine(s.model, s.balance),
-      t("common.bridge")
+      T.t("style.same"),
+      factLine(T, s.balance, s.freeLeft),
+      T.t(s.hasPhoto ? "common.bridge" : "style.bridge.ask")
     ),
-    reply_markup: modelKeyboard(s.model, needTopup),
-  };
-}
-
-// ── upload ───────────────────────────────────────────────────────────────────
-
-export interface UploadState extends Notice {
-  model: ModelId;
-  balance: number;
-}
-
-/**
- * Главное действие тут не кнопка, а фотография, поэтому мостик уводит в поле ввода.
- *
- * Возражение снимается там, где возникает: человека просят прислать собственное
- * лицо, и первый вопрос в голове — что с ним будет дальше. Отвечать на него
- * в разделе помощи поздно — до помощи он не дойдёт, он просто не пришлёт фото.
- */
-export function upload(s: UploadState): Screen {
-  return {
-    text: compose(
-      s.notice,
-      [t("upload.title"), t("upload.body")],
-      t("upload.howto"),
-      // Ключевой факт и возражение — одним блоком: обе строки про одно и то же,
-      // про цену вопроса.
-      [contextLine(s.model, s.balance), t("upload.calm")],
-      t("upload.bridge")
-    ),
-    reply_markup: uploadKeyboard(s.model),
-  };
-}
-
-// ── prompt ───────────────────────────────────────────────────────────────────
-
-export interface PromptState extends Notice {
-  model: ModelId;
-  balance: number;
-  photos: number;
-}
-
-export function prompt(s: PromptState): Screen {
-  const full = s.photos >= MAX_PHOTOS;
-  return {
-    text: compose(
-      s.notice,
-      // Сколько селфи принято и можно ли ещё — одной строкой: это один факт.
-      t(full ? "prompt.full" : "prompt.more", { selfies: selfies(s.photos) }),
-      // Пример — часть просьбы, а не отдельная мысль: между ними пустой строки нет.
-      [t("prompt.ask.title"), t("prompt.ask.body"), t("prompt.example")],
-      contextLine(s.model, s.balance),
-      t("prompt.bridge")
-    ),
-    reply_markup: promptKeyboard(s.model),
-  };
-}
-
-// ── describe ─────────────────────────────────────────────────────────────────
-
-export interface DescribeState extends Notice {
-  model: ModelId;
-  balance: number;
-}
-
-export function describe(s: DescribeState): Screen {
-  return {
-    text: compose(
-      s.notice,
-      [t("describe.title"), t("describe.body"), t("describe.example")],
-      t("describe.howto"),
-      contextLine(s.model, s.balance),
-      t("describe.bridge")
-    ),
-    reply_markup: describeKeyboard(s.model),
+    reply_markup: styleKeyboard(T, s.style, s.hasPhoto),
+    ...(url ? { photo: url } : {}),
   };
 }
 
 // ── busy ─────────────────────────────────────────────────────────────────────
 
-export interface BusyState extends Notice {
-  model: ModelId;
+export interface BusyState extends Base {
+  style: StyleId;
   balance: number;
-  cost: number;
+  /** Пошла ли в дело бесплатная. Человек обязан видеть, за что списано. */
+  wasFree: boolean;
 }
 
 /**
- * Клавиатуры нет намеренно: пока кадр готовится, нажимать нечего, и двойной тап
- * физически невозможен. Мостика тоже нет — показывать ⌄ в пустоту нельзя.
+ * Клавиатуры нет намеренно: пока кадр готовится, нажимать нечего, и двойное
+ * нажатие физически невозможно. Мостика тоже нет — показывать ⌄ в пустоту
+ * нельзя.
  */
 export function busy(s: BusyState): Screen {
+  const T = tr(s.locale);
   return {
     text: compose(
       s.notice,
-      [t("busy.title"), t("busy.body")],
+      [T.t("busy.title"), T.t("busy.body")],
       [
-        t("busy.context", {
-          model: modelName(s.model),
-          cost: sparks(s.cost),
-          balance: sparks(s.balance),
+        T.t(s.wasFree ? "busy.free" : "busy.paid", {
+          style: styleName(T, s.style),
+          left: frames(T, s.balance),
         }),
-        t("busy.calm"),
+        T.t("busy.calm"),
       ]
     ),
   };
@@ -282,116 +264,94 @@ export function busy(s: BusyState): Screen {
 
 // ── topup ────────────────────────────────────────────────────────────────────
 
-export interface TopupState extends Notice {
-  balance: number;
-  /** Экран, с которого пришли. Иначе человек вылетает на корень и теряет выбор модели. */
+export interface TopupState extends Base, Money {
+  /** Экран, с которого пришли. Иначе человек вылетает на корень. */
   from: Origin;
 }
 
 /**
- * Правду про потолок бонуса экран говорит сразу, а не прячет до рельса со звёздами:
- * человек, увидевший меньший бонус уже после выбора, чувствует себя обманутым.
+ * Один экран вместо двух: рельс один, и выбор из одного варианта тратит
+ * нажатие, не сообщая ничего.
+ *
+ * Абстрактная валюта переводится в результат прямо на кнопках, а возражение
+ * «где взять звёзды» снимается тут же, курсивом: спрашивают его именно здесь.
  */
 export function topup(s: TopupState): Screen {
-  return {
-    text: compose(
-      s.notice,
-      [t("topup.title"), t("topup.lead", { price: sparks(MODELS[CHEAPEST_MODEL].price) })],
-      [
-        t("topup.offer", { fiat: num(MAX_BONUS_FIAT), stars: num(MAX_BONUS_STARS) }),
-        balanceOf(s.balance),
-        t("topup.objection"),
-      ],
-      t("common.bridge")
-    ),
-    reply_markup: topupKeyboard(s.from),
-  };
-}
-
-// ── packs:<method> ───────────────────────────────────────────────────────────
-
-export interface PacksState extends Notice {
-  method: PayMethod;
-  balance: number;
-  from: Origin;
-}
-
-/**
- * Один шаблон на четыре рельса. Скидка показывается дважды: бейджем на кнопке
- * и кадрами в тексте — в процентах она абстрактна, в кадрах это товар.
- *
- * Лестницы «200 ✨ · 550 ✨ · 1 100 ✨» в тексте нет намеренно: она слово в слово
- * повторяла кнопки под собой и занимала место, на котором должен стоять перевод
- * искр в кадры.
- *
- * На звёздах бонус упирается в потолок +10% и с размером пакета не растёт,
- * поэтому и строка оффера, и строка про большой пакет там другие: обещать
- * растущую скидку там, где её нет, дороже потерянного процента конверсии.
- */
-export function packs(s: PacksState): Screen {
+  const T = tr(s.locale);
   const best = PACKS[PACKS.length - 1];
-  const grows = bonusOf(best, s.method) > bonusOf(PACKS[1], s.method);
 
   return {
     text: compose(
       s.notice,
+      [T.t("topup.title"), T.t("topup.lead", { price: stars(T, SINGLE_PRICE) })],
       [
-        t(`packs.${s.method}.title`),
-        t("packs.lead", {
-          price: sparks(MODELS[CHEAPEST_MODEL].price),
-          balance: sparks(s.balance),
+        T.t("topup.offer", {
+          discount: T.num(BEST_DISCOUNT),
+          best: perFrameStars(T, best),
         }),
+        factLine(T, s.balance, s.freeLeft),
       ],
-      [
-        t(grows ? "packs.offer.grow" : "packs.offer.flat", {
-          bonus: num(bonusOf(best, s.method)),
-        }),
-        t(grows ? "packs.best.grow" : "packs.best.flat", {
-          price: money(priceOf(best, s.method), s.method),
-          cheap: frames(framesFor(sparksOf(best, s.method), CHEAPEST_MODEL)),
-          cheapName: modelName(CHEAPEST_MODEL),
-        }),
-      ],
-      t(`packs.${s.method}.objection`),
-      t("packs.bridge")
+      T.t("topup.objection"),
+      T.t("common.bridge")
     ),
-    reply_markup: packsKeyboard(s.method, s.from),
+    reply_markup: packsKeyboard(T, s.from),
   };
 }
 
 // ── help ─────────────────────────────────────────────────────────────────────
 
-export function help(s: Notice = {}): Screen {
-  return {
-    text: compose(
-      s.notice,
-      // Весь путь — одним блоком из трёх строк. Два блока с заголовками
-      // «Как сделать кадр» и «Сколько ждать» пересказывали ровно его.
-      [t("help.title"), t("help.lead"), t("help.calm")],
-      // Строка про поддержку появляется только вместе с кнопкой: без адреса
-      // обещать канал связи нечем. Ссылки в ней нет — она под кнопкой, и
-      // второй адрес на том же экране только раздваивает клик.
-      t("help.faq.text", { support: SUPPORT_URL ? t("help.faq.support") : "" }),
-      t("common.bridge")
-    ),
-    reply_markup: helpKeyboard(),
-  };
-}
-
-// ── earn ─────────────────────────────────────────────────────────────────────
+export interface HelpState extends Base, Money {}
 
 /**
- * Экран заморожен: рефералка — фича, а фичи не трогаются до первой оплаты.
- * Поэтому тут честное «ещё нет» без процентов и сроков, а не обещание.
+ * Длинная часть спрятана в `blockquote expandable`: разворачивают её единицы,
+ * а отдельным экраном она стоила бы нажатия всем остальным.
  */
-export function earn(s: Notice = {}): Screen {
+export function help(s: HelpState): Screen {
+  const T = tr(s.locale);
   return {
     text: compose(
       s.notice,
-      [t("earn.title"), t("earn.lead")],
-      t("earn.honest"),
-      t("common.bridge")
+      [T.t("help.title"), T.t("help.lead")],
+      T.t("help.details"),
+      // Строка про поддержку появляется только вместе с кнопкой: без адреса
+      // обещать канал связи нечем.
+      SUPPORT_URL ? T.t("help.support") : "",
+      factLine(T, s.balance, s.freeLeft),
+      T.t("common.bridge")
     ),
-    reply_markup: earnKeyboard(),
+    reply_markup: helpKeyboard(T),
   };
 }
+
+// ── /delete ──────────────────────────────────────────────────────────────────
+
+export interface DeleteState extends Base {
+  balance: number;
+}
+
+/**
+ * Единственное подтверждение во всём продукте: операция необратима, и вместе
+ * с профилем сгорает неизрасходованный баланс. Сказать об этом надо ДО
+ * подтверждения, а не после.
+ */
+export function deleteConfirm(s: DeleteState): Screen {
+  const T = tr(s.locale);
+  return {
+    text: compose(
+      s.notice,
+      [T.t("delete.title"), T.t("delete.body")],
+      s.balance > 0
+        ? T.t("delete.burns", { frames: frames(T, s.balance) })
+        : T.t("delete.empty"),
+      T.t("delete.calm"),
+      T.t("common.bridge")
+    ),
+    reply_markup: deleteKeyboard(T),
+  };
+}
+
+/** Потолок скидки, посчитанный из лестницы. Экспортируется для проверок. */
+export { BEST_DISCOUNT, MAX_DISCOUNT };
+
+/** Переводчик наружу: экраны админки живут в своём файле, а собираются так же. */
+export type { Tr };

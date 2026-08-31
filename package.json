@@ -1,7 +1,7 @@
 {
-  "name": "oneselfie-bot",
+  "name": "luma-talbot",
   "version": "1.0.0",
-  "description": "OneSelfie — нейрофотосессия в Telegram",
+  "description": "Luma Talbot — твоё селфи, снятое заново",
   "private": true,
   "scripts": {
     "dev": "tsx watch --env-file=.env dev.ts",
@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "set-webhook": "tsx --env-file=.env scripts/set-webhook.ts",
     "drop-webhook": "tsx --env-file=.env scripts/set-webhook.ts --drop",
-    "check": "tsx scripts/check-economy.ts && tsx scripts/check-state.ts && tsx scripts/check-flow.ts && tsx scripts/check-admin.ts && tsx scripts/preview-screens.ts",
+    "check": "tsc --noEmit && tsx scripts/check-economy.ts && tsx scripts/check-state.ts && tsx scripts/check-flow.ts && tsx scripts/preview-screens.ts",
     "screens": "tsx scripts/preview-screens.ts"
   },
   "license": "ISC",

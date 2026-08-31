@@ -45,8 +45,19 @@ export class FakeRedis {
     this.m.set(key, { v: val, exp: opts?.ex ? Date.now() + opts.ex * 1000 : undefined });
     return "OK";
   }
-  /** Понимает ровно один скрипт — compare-and-delete из releaseGenLock. */
-  async eval(_script: string, keys: string[], args: any[]) {
+  /**
+   * Понимает ровно два скрипта, и оба про идемпотентность:
+   * compare-and-delete снимает свой замок, compare-and-set переводит задачу
+   * из одного статуса в другой. Заглушка проверяет ЛОГИКУ вызова, а не саму
+   * атомарность — её обеспечивает настоящий Redis.
+   */
+  async eval(script: string, keys: string[], args: any[]) {
+    if (script.includes("HGET")) {
+      const h = this.hash(keys[0]);
+      if (String(h.status) !== String(args[0])) return 0;
+      h.status = args[1];
+      return 1;
+    }
     if ((await this.get(keys[0])) !== args[0]) return 0;
     return this.del(keys[0]);
   }
@@ -72,10 +83,16 @@ export class FakeRedis {
     if (e === undefined) return -2;
     return e.exp === undefined ? -1 : Math.ceil((e.exp - Date.now()) / 1000);
   }
+  /**
+   * Читает и пишет без `await` между: на этом стоит и суточный потолок
+   * бесплатных, и счётчики. Поставь тут точку ожидания — и пять одновременных
+   * заходов прочитают один и тот же ноль, ровно как это было бы с парой
+   * GET+SET вместо INCR. Заглушка обязана воспроизводить именно то свойство,
+   * ради которого команда и выбрана.
+   */
   async incrby(key: string, by: number) {
-    const cur = Number((await this.get(key)) ?? 0);
-    const next = cur + by;
     const e = this.live(key);
+    const next = Number(e?.v ?? 0) + by;
     this.m.set(key, { v: next, exp: e?.exp });
     return next;
   }
@@ -187,6 +204,23 @@ export class FakeRedis {
   async zcard(key: string) {
     const z: Map<string, number> = this.live(key)?.v ?? new Map();
     return z.size;
+  }
+  private set_(key: string): Set<string> {
+    const e = this.live(key);
+    if (e) return e.v;
+    const v = new Set<string>();
+    this.m.set(key, { v });
+    return v;
+  }
+  async sadd(key: string, ...members: string[]) {
+    const s = this.set_(key);
+    let n = 0;
+    for (const m of members) if (!s.has(m)) { s.add(m); n++; }
+    return n;
+  }
+  async smembers(key: string) {
+    const s: Set<string> = this.live(key)?.v ?? new Set();
+    return [...s];
   }
   async zrem(key: string, member: string) {
     const z: Map<string, number> = this.live(key)?.v ?? new Map();

@@ -1,168 +1,166 @@
 /**
- * Самопроверка экономики. Гоняется без сети и без KV.
+ * Самопроверка экономики. Гоняется без сети, без KV и без единого секрета.
  *
- * Здесь таблицы из docs/interface-v2.md §2б и §6 становятся исполняемыми:
- * если кто-то поправит цену модели, бонус пакета или курс — проверка скажет,
- * какое правило сломалось, а не оставит это на потом.
+ * Здесь лестница пакетов из docs/scope.md §5.1 становится исполняемой: если
+ * кто-то поправит цену пакета или ставку выплаты, проверка скажет, какое
+ * правило сломалось, а не оставит это выручке.
+ *
+ *   npx tsx scripts/check-economy.ts
  */
 import {
-  ACQUIRING_FEE,
-  CHEAPEST_MODEL,
-  CRYPTO_FEE,
-  DEAREST_MODEL,
-  MIN_PRICE,
-  MODELS,
-  MODEL_ORDER,
+  FRAME_COST_USD,
+  MAX_DISCOUNT,
   PACKS,
-  PAY_METHODS,
-  PAY_METHOD_ORDER,
-  PRIMARY_MODEL,
-  Pack,
-  PayMethod,
   RETRY_OVERHEAD,
-  SPARK_PRICE_RUB,
+  SINGLE_PRICE,
   STAR_PAYOUT_USD,
   STAR_PRICE_RUB,
   USD_RUB,
-  priceOf,
-  sparksOf,
+  discountOf,
+  findPack,
+  perFrame,
 } from "../src/config";
+import type { Pack } from "../src/config";
 
 let failed = 0;
-function check(ok: boolean, label: string) {
+function check(ok: boolean, label: string): void {
   console.log(`${ok ? "  ok " : "FAIL "} ${label}`);
   if (!ok) failed++;
 }
 
-/** Сколько долларов реально доходит до владельца с одного пакета на этом рельсе. */
-function netto(pack: Pack, method: PayMethod): number {
-  const price = priceOf(pack, method);
-  if (method === "stars") return price * STAR_PAYOUT_USD;
-  if (method === "crypto") return price * (1 - CRYPTO_FEE);
-  return (price / USD_RUB) * (1 - ACQUIRING_FEE);
+/** Сколько долларов реально доходит до владельца с одного пакета. */
+function netto(pack: Pack): number {
+  return pack.stars * STAR_PAYOUT_USD;
 }
 
-/** Выручка в долларах за одну искру — то, из чего считается цена кадра. */
-function perSpark(pack: Pack, method: PayMethod): number {
-  return netto(pack, method) / sparksOf(pack, method);
+/** Себестоимость обработок в пакете с накидкой на брак. */
+function cost(pack: Pack): number {
+  return pack.frames * FRAME_COST_USD * RETRY_OVERHEAD;
 }
 
-// ── Рельсы ───────────────────────────────────────────────────────────────────
+// ── Лестница ─────────────────────────────────────────────────────────────────
 
-console.log("Нетто за 1 ✨ по рельсам и пакетам, $\n");
-console.log("рельс     пакет 1   пакет 2   пакет 3   пакет 4    худший");
-let worst = Infinity;
-let worstWhere = "";
-for (const m of PAY_METHOD_ORDER) {
-  const row = PACKS.map((p) => perSpark(p, m));
-  const low = Math.min(...row);
-  if (low < worst) {
-    worst = low;
-    worstWhere = `${m}, пакет ${PACKS[row.indexOf(low)].tier}`;
-  }
-  const live = PAY_METHODS[m].live ? "" : "  (выключен)";
-  console.log(
-    `${m.padEnd(8)} ${row.map((v) => v.toFixed(5).padStart(9)).join(" ")}  ${low.toFixed(5)}${live}`
-  );
-}
-console.log(`\nХудший случай: $${worst.toFixed(6)} за искру (${worstWhere})\n`);
-
-check(
-  worst === Math.min(...PACKS.map((p) => perSpark(p, "stars"))),
-  "худший рельс — звёзды, под них и считается цена кадра"
-);
-
-// ── Модели ───────────────────────────────────────────────────────────────────
-
-console.log("Модель            цена ✨   выручка   с/с      доля");
-for (const id of MODEL_ORDER) {
-  const info = MODELS[id];
-  const revenue = info.price * worst;
-  const cost = info.costUsd * RETRY_OVERHEAD;
-  const share = cost / revenue;
-  console.log(
-    `${id.padEnd(8)} ${String(info.price).padStart(12)}   $${revenue.toFixed(4)}  ` +
-      `$${cost.toFixed(4)}  ${(share * 100).toFixed(1)}%`
-  );
-  check(share <= 0.5, `${id}: доля себестоимости ${(share * 100).toFixed(1)}% не выше 50%`);
-}
-console.log("");
-
-// Порядок на экране — по убыванию: дорогая первой работает якорем.
-for (let i = 1; i < MODEL_ORDER.length; i++) {
-  const prev = MODELS[MODEL_ORDER[i - 1]].price;
-  const cur = MODELS[MODEL_ORDER[i]].price;
-  check(prev > cur, `${MODEL_ORDER[i - 1]} дороже ${MODEL_ORDER[i]} (${prev} > ${cur})`);
-}
-check(MODELS[CHEAPEST_MODEL].price === MIN_PRICE, `«кадр от ${MIN_PRICE} ✨» — это ${CHEAPEST_MODEL}`);
-check(
-  MODELS[PRIMARY_MODEL].price < MODELS[DEAREST_MODEL].price,
-  "синяя кнопка не на флагмане: первый кадр новичка не должен стоить дороже всех"
-);
-check(
-  new Set(MODEL_ORDER.map((id) => MODELS[id].kieText)).size === MODEL_ORDER.length &&
-    new Set(MODEL_ORDER.map((id) => MODELS[id].kiePhoto)).size === MODEL_ORDER.length,
-  "у каждой модели свои слаги в kie — и на текст, и на фото"
-);
-// Слаг с опечаткой kie принимает молча на этапе конфига и роняет только в бою,
-// когда искры уже списаны. Форма слага — единственное, что можно проверить
-// локально: либо голый (`nano-banana-2`), либо `вендор/модель-вариант`.
-for (const id of MODEL_ORDER) {
-  for (const slug of [MODELS[id].kieText, MODELS[id].kiePhoto]) {
-    check(
-      /^[a-z0-9]+(?:[-.][a-z0-9]+)*(?:\/[a-z0-9]+(?:[-.][a-z0-9]+)*)?$/.test(slug),
-      `${id}: слаг «${slug}» похож на слаг kie`
-    );
-  }
-}
-console.log("");
-
-// ── Пакеты ───────────────────────────────────────────────────────────────────
-
-console.log("Пакет   ₽      USDT   ⭐      база ✨  ₽/крипта ✨  звёзды ✨");
+console.log("Пакет     обработок   ⭐      ⭐/кадр   скидка   выручка   с/с      нетто    кратность\n");
 for (const p of PACKS) {
+  const rev = netto(p);
+  const c = cost(p);
   console.log(
-    `${String(p.tier).padEnd(7)} ${String(p.rub).padStart(6)} ${String(p.usdt).padStart(6)} ` +
-      `${String(p.stars).padStart(6)} ${String(p.base).padStart(8)} ` +
-      `${String(sparksOf(p, "sbp")).padStart(12)} ${String(sparksOf(p, "stars")).padStart(10)}`
+    `${p.id.padEnd(9)} ${String(p.frames).padStart(9)} ${String(p.stars).padStart(6)} ` +
+      `${perFrame(p).toFixed(2).padStart(9)} ${(discountOf(p) * 100).toFixed(0).padStart(7)}% ` +
+      `  $${rev.toFixed(3).padStart(6)}  $${c.toFixed(3)}  $${(rev - c).toFixed(3)}  ` +
+      `×${(rev / c).toFixed(1)}`
   );
 }
 console.log("");
 
-for (const p of PACKS) {
-  check(p.base === p.stars, `пакет ${p.tier}: базовый размен 1 ✨ = 1 ⭐`);
-  check(
-    p.rub === Math.round(p.base * SPARK_PRICE_RUB),
-    `пакет ${p.tier}: ${p.rub} ₽ = ${p.base} ✨ по курсу ${SPARK_PRICE_RUB} ₽`
-  );
-  check(p.bonusStars <= p.bonusFiat, `пакет ${p.tier}: бонус на звёздах не выше рублёвого`);
-}
+// ── Цена за обработку убывает монотонно ──────────────────────────────────────
+/**
+ * Это главное свойство лестницы: пакет побольше обязан быть выгоднее. Иначе
+ * человек, посчитавший на калькуляторе, найдёт у нас арифметическую ошибку
+ * раньше нас самих.
+ */
 for (let i = 1; i < PACKS.length; i++) {
-  check(PACKS[i].rub > PACKS[i - 1].rub, `пакет ${PACKS[i].tier} дороже предыдущего`);
+  const prev = perFrame(PACKS[i - 1]);
+  const cur = perFrame(PACKS[i]);
   check(
-    PACKS[i].bonusFiat >= PACKS[i - 1].bonusFiat,
-    `пакет ${PACKS[i].tier}: бонус не убывает с размером`
+    cur < prev,
+    `${PACKS[i].id}: ${cur.toFixed(2)} ⭐ за кадр дешевле, чем ${prev.toFixed(2)} у ${PACKS[i - 1].id}`
+  );
+  check(
+    PACKS[i].frames > PACKS[i - 1].frames && PACKS[i].stars > PACKS[i - 1].stars,
+    `${PACKS[i].id}: номинал больше предыдущего и по кадрам, и по звёздам`
   );
 }
 console.log("");
 
-// ── Курс ─────────────────────────────────────────────────────────────────────
-/** Рубли обязаны платить лучше звёзд — иначе худшим рельсом становятся они. */
-const rubPerSpark = (SPARK_PRICE_RUB / USD_RUB) * (1 - ACQUIRING_FEE);
-console.log(
-  `Курс: 1 ✨ = ${SPARK_PRICE_RUB} ₽ = 1 ⭐ (${STAR_PRICE_RUB} ₽ для юзера)\n` +
-    `Нетто за искру без бонуса: рубли $${rubPerSpark.toFixed(5)}, ` +
-    `звёзды $${STAR_PAYOUT_USD.toFixed(5)}\n`
+// ── Потолок скидки ───────────────────────────────────────────────────────────
+/**
+ * Скидка упирается в потолок ровно на верхнем пакете — так лестница и
+ * задумана. Пакет на 25 идёт по 719 ⭐, а не по 649: при 649 скидка составила
+ * бы 33% и пробила бы собственный потолок.
+ */
+const best = PACKS[PACKS.length - 1];
+for (const p of PACKS) {
+  check(
+    discountOf(p) <= MAX_DISCOUNT + 1e-9,
+    `${p.id}: скидка ${(discountOf(p) * 100).toFixed(0)}% не выше потолка ${MAX_DISCOUNT * 100}%`
+  );
+}
+check(
+  Math.abs(discountOf(best) - MAX_DISCOUNT) < 0.015,
+  `потолок скидки приходится на верхний пакет (${(discountOf(best) * 100).toFixed(0)}%)`
 );
-check(rubPerSpark > STAR_PAYOUT_USD, "рублёвый рельс платит лучше звёздного");
+check(discountOf(PACKS[0]) === 0, "разовая покупка идёт без скидки: от неё и считается лестница");
+check(
+  perFrame(PACKS[0]) === SINGLE_PRICE,
+  `«обработка — ${SINGLE_PRICE} ⭐» это и есть разовый пакет`
+);
+console.log("");
 
-// Запас по ставке эквайринга: при какой она сравняется со звёздами.
-const breakEven = 1 - (STAR_PAYOUT_USD * USD_RUB) / SPARK_PRICE_RUB;
-console.log(
-  `Эквайринг ломает курс при ставке выше ${(breakEven * 100).toFixed(0)}% ` +
-    `(заложено ${(ACQUIRING_FEE * 100).toFixed(0)}%)\n`
+// ── Маржа ────────────────────────────────────────────────────────────────────
+/**
+ * Маржа обязана быть кратной на всей лестнице, а не только на разовой покупке:
+ * скидка безопасна ровно настолько, насколько верна оценка выплаты за звезду.
+ * Запас в три раза значит, что ошибка в оценке на треть ничего не ломает.
+ */
+const MIN_MULTIPLE = 3;
+for (const p of PACKS) {
+  const multiple = netto(p) / cost(p);
+  check(
+    multiple >= MIN_MULTIPLE,
+    `${p.id}: нетто выше себестоимости в ${multiple.toFixed(1)} раза (нужно ≥ ${MIN_MULTIPLE})`
+  );
+}
+
+const worst = Math.min(...PACKS.map((p) => netto(p) / cost(p)));
+check(
+  worst === netto(best) / cost(best),
+  "худшая кратность приходится на верхний пакет — самый щедрый, как и задумано"
 );
-check(breakEven > 0.2, "курс держится при любой реалистичной ставке эквайринга");
+console.log("");
+
+// ── Запас по ставке выплаты ──────────────────────────────────────────────────
+/**
+ * При какой выплате за звезду верхний пакет перестанет отбивать себестоимость.
+ * Ставка $0,013 подтверждена на живом выводе, но она не наша: Telegram и
+ * Fragment могут её изменить, и знать запас надо заранее.
+ */
+const breakEven = cost(best) / best.stars;
+console.log(
+  `Верхний пакет выходит в ноль при выплате $${breakEven.toFixed(5)} за звезду ` +
+    `(сейчас $${STAR_PAYOUT_USD}, запас ×${(STAR_PAYOUT_USD / breakEven).toFixed(1)})\n`
+);
+check(STAR_PAYOUT_USD / breakEven >= MIN_MULTIPLE, "запас по ставке выплаты не меньше кратности");
+
+// ── Целостность реестра ──────────────────────────────────────────────────────
+/**
+ * `id` пакета едет в `callback_data` и в `payload` счёта. Кириллица там заняла
+ * бы два байта на символ, а повтор id означал бы две кнопки с одним адресом.
+ */
+const seen = new Set<string>();
+for (const p of PACKS) {
+  check(/^[a-z0-9]+$/.test(p.id), `${p.id}: id пакета — латиница и цифры`);
+  check(!seen.has(p.id), `${p.id}: id пакета не повторяется`);
+  seen.add(p.id);
+  check(findPack(p.id) === p, `${p.id}: находится по id — иначе счёт не собрать`);
+  check(Number.isInteger(p.stars) && p.stars > 0, `${p.id}: цена в звёздах — целое число`);
+  check(Number.isInteger(p.frames) && p.frames > 0, `${p.id}: номинал в обработках — целое`);
+}
+check(findPack("нет-такого") === undefined, "мусор в payload не превращается в пакет");
+console.log("");
+
+// ── Прикидки ─────────────────────────────────────────────────────────────────
+/**
+ * Числа для рекламных материалов. В них пишется «от 39 ⭐», а не рублёвый
+ * эквивалент: человек придёт с одной цифрой в голове и увидит другую.
+ */
+console.log(
+  `Разовая: ${SINGLE_PRICE} ⭐ ≈ ${Math.round(SINGLE_PRICE * STAR_PRICE_RUB)} ₽ для человека, ` +
+    `$${(SINGLE_PRICE * STAR_PAYOUT_USD).toFixed(3)} нам\n` +
+    `Верхний: ${best.stars} ⭐ ≈ ${Math.round(best.stars * STAR_PRICE_RUB)} ₽ для человека, ` +
+    `$${netto(best).toFixed(2)} нам, ` +
+    `${Math.round(netto(best) * USD_RUB)} ₽ по прикидочному курсу\n`
+);
 
 console.log(failed === 0 ? "Экономика сходится." : `Провалено проверок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);
